@@ -577,6 +577,8 @@ class MainActivity : Activity() {
         wizardDone = TextView(this).apply { visibility = View.GONE }
         fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
             text = label
+            // S3 touch target floor: 48dp (NP-1210-03).
+            minHeight = (48 * resources.displayMetrics.density).toInt()
             setOnClickListener { onClick() }
         }
         wizardStartButton = btn("开始部署") { startWizard() }

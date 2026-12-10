@@ -59,6 +59,7 @@
     --warning: #D99A2B; /* token-lint: allow expires 2026-12-24 */
     --info: #6AA6FF; /* token-lint: allow expires 2026-12-24 */
     --pre-bg: var(--paper); /* code block stays near-black in dark theme */
+    --pre-ink: color-mix(in srgb, var(--success) 78%, var(--ink)); /* derived from success; dark override, 8.17:1 on pre-bg (NP-1210-03) */
   }
 }
 
@@ -104,7 +105,7 @@ button { padding: 7px 14px; border-radius: var(--radius-s); border: 1px solid va
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button.danger { background: var(--danger); color: var(--accent-ink); border-color: var(--danger); }
 button:disabled { opacity: 0.55; cursor: default; }
-input[type="text"], input[type="number"], textarea, select { width: 100%; padding: 7px; border: 1px solid var(--field-line); border-radius: var(--radius-s); margin: 6px 0; font-size: var(--fs-2); background: var(--field-bg); color: var(--ink); }
+input[type="text"], input[type="password"], input[type="number"], textarea, select { width: 100%; padding: 7px; border: 1px solid var(--field-line); border-radius: var(--radius-s); margin: 6px 0; font-size: var(--fs-2); background: var(--field-bg); color: var(--ink); }
 input:focus, textarea:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 label { font-size: var(--fs-1); color: var(--sub); display: block; margin-top: var(--sp-2); }
 label input[type="radio"], label input[type="checkbox"] { margin-right: 6px; }
