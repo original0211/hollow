@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("hollow", {
   testConnection: () => ipcRenderer.invoke("hollow:testConnection"),
   copyVerifier: () => ipcRenderer.invoke("hollow:copyVerifier"),
   copyLogs: () => ipcRenderer.invoke("hollow:copyLogs"),
+  copyDiag: (full) => ipcRenderer.invoke("hollow:copyDiag", { full: !!full }),
   importPreview: (text) => ipcRenderer.invoke("hollow:importPreview", { text }),
   importFromFile: () => ipcRenderer.invoke("hollow:importFromFile"),
   importFromQrFile: () => ipcRenderer.invoke("hollow:importFromQrFile"),

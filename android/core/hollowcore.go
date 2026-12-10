@@ -7,12 +7,15 @@ package hollowcore
 
 import (
 	"context"
+	"runtime"
+	"time"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sync"
 
 	"hollow/androidcore/core"
+	"hollow/androidcore/diag"
 	"hollow/androidcore/pairing"
 	"hollow/androidcore/pump"
 	"hollow/androidcore/session"
@@ -139,8 +142,49 @@ func FetchMetaJSON() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	mu.Lock()
+	lastMeta, lastMetaAtMs = m, time.Now().UnixMilli()
+	mu.Unlock()
 	b, _ := json.Marshal(m)
 	return string(b), nil
+}
+
+// NP-1210-07: /meta cache for diag export.
+var (
+	lastMeta     map[string]any
+	lastMetaAtMs int64
+)
+
+// DiagText renders the one-tap diagnostic export (HOLLOW-DIAG/1).
+// No live session still exports UI-side fields, core=unreachable.
+func DiagText(full, hideHosts bool) string {
+	mu.Lock()
+	s := current
+	meta, metaAt := lastMeta, lastMetaAtMs
+	mu.Unlock()
+	platform := session.DiagPlatform{
+		Client: Version(), OS: "android/" + runtime.GOARCH, HideHosts: hideHosts,
+	}
+	if meta != nil {
+		if v, ok := meta["colo"].(string); ok {
+			platform.Colo = v
+		}
+		if v, ok := meta["ray"].(string); ok && len(v) >= 8 {
+			platform.Ray = v[:8]
+		}
+		age := (time.Now().UnixMilli() - metaAt) / 1000
+		platform.MetaAgeSec = &age
+	}
+	if s != nil {
+		return s.DiagText(platform, full)
+	}
+	return diag.Format(diag.Data{
+		GenMs: time.Now().UnixMilli(), TzName: time.Local.String(),
+		CoreUnreachable: true, Client: platform.Client, Core: platform.Client,
+		OS: platform.OS, Mode: "tun", Tun: "on",
+		Colo: platform.Colo, Ray: platform.Ray, MetaAgeSec: platform.MetaAgeSec,
+		HideHosts: hideHosts,
+	}, full)
 }
 
 // StoredPairingJSON returns the stored pairing's DISPLAY fields for
@@ -233,6 +277,8 @@ func VPNStateJSON() string {
 		EdgeCandidates []session.EdgeCandidate `json:"edgeCandidates"`
 		PhoenixReopens int64                   `json:"phoenixReopens"`
 		PhoenixSaved   int64                   `json:"phoenixSaved"`
-	}{snap.State, snap.Detail, snap.SinceMs, snap.Carriers, snap.StreamsOK, stats, configured, wsURL, keyID, snap.TrafficUp, snap.TrafficDown, snap.CarrierRTTMs, snap.LiveCarriers, snap.PoolSize, snap.SlotEdges, snap.EdgeCandidates, snap.PhoenixReopens, snap.PhoenixSaved})
+		DiagRecentFlowFail bool                `json:"diagRecentFlowFail"`
+		DiagReprobed       bool                `json:"diagReprobed"`
+	}{snap.State, snap.Detail, snap.SinceMs, snap.Carriers, snap.StreamsOK, stats, configured, wsURL, keyID, snap.TrafficUp, snap.TrafficDown, snap.CarrierRTTMs, snap.LiveCarriers, snap.PoolSize, snap.SlotEdges, snap.EdgeCandidates, snap.PhoenixReopens, snap.PhoenixSaved, snap.DiagRecentFlowFail, snap.DiagReprobed})
 	return string(out)
 }

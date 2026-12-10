@@ -52,6 +52,15 @@ class MainActivity : Activity() {
     private lateinit var autoConnectNote: TextView
     private lateinit var diagBody: LinearLayout
     private lateinit var log: TextView
+    // NP-1210-07 diagnostic export + degrade banner.
+    private lateinit var diagBanner: LinearLayout
+    private lateinit var diagBannerText: TextView
+    private lateinit var diagHideSwitch: Switch
+    private var bannerEpisodeStartMs = 0L
+    private var bannerEpisodeId = 0
+    private var bannerShownEpisodeId = 0
+    private var bannerDismissedEpisodeId = 0
+    private var bannerCooldownUntilMs = 0L
 
     // Deployment wizard (NP-1118-62, the Windows NP-1118-42 card
     // carried over): one-tap deploy of the user's own Worker.
@@ -136,6 +145,18 @@ class MainActivity : Activity() {
         retryButton = btn("一键重试") { retryConnection() }
         retryButton.visibility = View.GONE
 
+        diagBannerText = TextView(this).apply { setTextColor(getColor(R.color.warning)) }
+        diagBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(diagBannerText)
+            addView(btn("复制诊断") { copyDiagSummary(); diagBanner.visibility = View.GONE })
+            addView(btn("忽略") {
+                bannerDismissedEpisodeId = bannerEpisodeId
+                diagBanner.visibility = View.GONE
+            })
+        }
+
         errorBody = TextView(this)
         errorDetail = TextView(this).apply { textSize = 12f; visibility = View.GONE }
         errorCard = LinearLayout(this).apply {
@@ -185,6 +206,18 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text = "\n— 设置 —"; textSize = 17f })
             addView(autoConnectSwitch)
             addView(autoConnectNote)
+            diagHideSwitch = Switch(this@MainActivity).apply {
+                text = "诊断隐藏目标域名（默认关）"
+                minHeight = (48 * resources.displayMetrics.density).toInt()
+                isChecked = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_DIAG_HIDE_HOSTS, false)
+                setOnCheckedChangeListener { _, checked ->
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putBoolean(KEY_DIAG_HIDE_HOSTS, checked).apply()
+                }
+            }
+            addView(diagHideSwitch)
+            addView(btn("复制诊断（摘要）") { copyDiagSummary() })
+            addView(btn("分享完整诊断") { shareDiagFull() })
             addView(pairingSummary)
             addView(btn("高级设置（协议内部）") {
                 advancedBody.visibility = if (advancedBody.visibility == View.GONE) View.VISIBLE else View.GONE
@@ -246,6 +279,7 @@ class MainActivity : Activity() {
             addView(noticesView)
             addView(mainButton)
             addView(retryButton)
+            addView(diagBanner)
             addView(errorCard)
             addView(wizardSection)
             addView(firstRunSection)
@@ -341,6 +375,60 @@ class MainActivity : Activity() {
     }
 
     /** Renders the facade state into the hero + sections. */
+    // NP-1210-07: summary to clipboard, full via share sheet. The
+    // text is HOLLOW-DIAG/1 from the Go core (sanitized there).
+    private fun diagHideHosts(): Boolean =
+        getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_DIAG_HIDE_HOSTS, false)
+
+    private fun copyDiagSummary() {
+        val text = Hollowcore.diagText(false, diagHideHosts())
+        getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(ClipData.newPlainText("hollow diag", text))
+        log.append("\n诊断摘要已复制到剪贴板（${text.length} 字符）")
+    }
+
+    private fun shareDiagFull() {
+        val text = Hollowcore.diagText(true, diagHideHosts())
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Hollow 诊断")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }, "分享完整诊断"))
+    }
+
+    // Banner decision mirrors diag.BannerDecision (design §6).
+    private fun diagBannerTick(st: JSONObject) {
+        val live = st.optInt("liveCarriers")
+        val pool = st.optInt("poolSize")
+        val now = System.currentTimeMillis()
+        val degraded = pool > 0 && (live == 0 || live * 4 <= pool)
+        if (!degraded) {
+            if (bannerEpisodeStartMs != 0L) {
+                bannerEpisodeStartMs = 0L
+                bannerCooldownUntilMs = now + 15 * 60 * 1000
+            }
+            return
+        }
+        if (bannerEpisodeStartMs == 0L) {
+            bannerEpisodeStartMs = now
+            bannerEpisodeId++
+        }
+        val held = now - bannerEpisodeStartMs
+        val threshold = if (live == 0) held >= 10_000
+            else held >= 30_000 && st.optBoolean("diagReprobed")
+        val show = threshold && st.optBoolean("diagRecentFlowFail") &&
+            now >= bannerCooldownUntilMs &&
+            bannerShownEpisodeId != bannerEpisodeId &&
+            bannerDismissedEpisodeId != bannerEpisodeId
+        if (show) {
+            bannerShownEpisodeId = bannerEpisodeId
+            diagBannerText.text =
+                "连接异常：承载 $live/$pool，已自动重测。点「复制诊断」发给维护者，可定位是入口、承载还是 DNS 问题，不含密码与令牌。"
+            diagBanner.visibility = View.VISIBLE
+            handler.postDelayed({ diagBanner.visibility = View.GONE }, 12_000)
+        }
+    }
+
     private fun renderState() {
         val st = try {
             JSONObject(Hollowcore.vpnStateJSON())
@@ -351,6 +439,7 @@ class MainActivity : Activity() {
             return
         }
         val state = st.optString("state")
+        diagBannerTick(st)
         val configured = st.optBoolean("configured")
         lastState = state
         lastConfigured = configured
@@ -955,5 +1044,6 @@ class MainActivity : Activity() {
         private const val PREFS = "hollow-vpn"
         private const val KEY_USER_ENABLED = "user_enabled"
         private const val KEY_AUTO_CONNECT = "auto_connect"
+        private const val KEY_DIAG_HIDE_HOSTS = "diag_hide_hosts"
     }
 }

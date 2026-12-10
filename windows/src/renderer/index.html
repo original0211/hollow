@@ -41,6 +41,12 @@
     <div class="sub" id="tun-status"></div>
     <button class="primary big" id="btn-toggle">连接</button>
     <button id="btn-retry" hidden>一键重试</button>
+    <button id="btn-copy-diag" type="button">复制诊断</button>
+    <div class="diag-banner" id="diag-banner" hidden>
+      <span id="diag-banner-text"></span>
+      <button id="btn-banner-diag" type="button">复制诊断</button>
+      <button id="btn-banner-ignore" type="button">忽略</button>
+    </div>
   </section>
 
   <!-- (j) First run: one import action, nothing else. -->
@@ -115,6 +121,10 @@
 
     <label><input type="checkbox" id="auto-connect"> 启动时自动连接（仅限上次成功连接过的配置）</label>
     <div class="field-note" id="note-autoConnect"></div>
+
+    <label><input type="checkbox" id="diag-hide-hosts"> 诊断隐藏目标域名（默认关；开启后流失败只显示哈希分组）</label>
+    <button id="btn-diag-full" type="button">导出完整诊断文件</button>
+    <div class="field-note" id="note-diag"></div>
 
     <label for="socks-port">SOCKS 端口</label>
     <input type="number" id="socks-port" min="1" max="65535">

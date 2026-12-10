@@ -11,6 +11,7 @@ import { SessionManager } from "../vendor/shared/session-manager.js";
 import { connectWs } from "../vendor/cli/src/ws-client.js";
 import { startSocks } from "../vendor/cli/src/socks.js";
 import { phoenixShared } from "../vendor/shared/phoenix.js";
+import { Ring, formatDiag } from "../vendor/shared/diag.js";
 
 const AUTH_FATAL = /undecryptable|server hello rejected|finished|verifier/i;
 export const ROTATION_MS = 15 * 60 * 1000; // spec §5.6
@@ -146,6 +147,18 @@ export class CoreBridge {
     // every established carrier (all bytes over the tunnel socket,
     // framing included), never fed back into any protocol decision.
     this.traffic = { up: 0, down: 0 };
+    // NP-1210-07 diagnostic export state: flow-fail + event rings,
+    // per-slot death records, degrade episode + retained event
+    // snapshot (5 min), per-entry establishment outcomes (5 min).
+    this._diagFlow = new Ring(20);
+    this._diagEvents = new Ring(20);
+    this._diagSlots = new Map(); // slot -> {deadMs, deadReason, fail, bornMs}
+    this._diagHeal = null; // {degradeMs, reprobeMs, result, recovered}
+    this._diagEventSnap = null; // {atMs, data} retained degrade snapshot
+    this._diagLastFlowFailMs = 0;
+    this._diagHostStreak = new Map(); // host -> consecutive open failures
+    this._diagEntryOutcomes = []; // {ip, ms, ok}
+    this._diagProcStartMs = Date.now();
     // NP-1117-16: the shared session manager owns rotations (15-min
     // timer + the 40-open budget) with drain semantics. This bridge
     // keeps its own connect/backoff/auth policy for the FIRST session
@@ -286,6 +299,11 @@ export class CoreBridge {
     const ip = birth.ip;
     if (how === "carrier lost") {
       this.log(`carrier lost: slot ${birth.slot}, entry ${ip ?? "domain"}, lived ${Math.round(livedMs / 1000)}s, streams ${gen.ok}/${gen.opens} ok, cause ${client.failReason || client.state}`);
+      const rec = this._diagSlots.get(birth.slot) || { fail: 0 };
+      rec.deadMs = Date.now(); rec.deadReason = client.failReason || client.state; rec.fail = (rec.fail || 0) + 1;
+      this._diagSlots.set(birth.slot, rec);
+      this._diagEvents.push({ ms: Date.now(), text: `C${birth.slot} OPEN->DEAD ${rec.deadReason}` });
+      this._diagObserve();
       // Fix A feed (pool-scoped): ANY carrier death is churn
       // evidence for the re-measure trigger, whatever entry the
       // carrier used — the bucket measures that the pool is
@@ -380,7 +398,7 @@ export class CoreBridge {
       await this._establishStage(client.handshake(), deadline, "handshake", () => { try { client.close(); } catch { /* ignore */ } });
     } catch (e) {
       const msg = String(e && e.message || e);
-      if (pick && msg !== "connect aborted" && !AUTH_FATAL.test(msg)) this._noteEdgeFailure(pick.ip);
+      if (pick && msg !== "connect aborted" && !AUTH_FATAL.test(msg)) { this._noteEdgeFailure(pick.ip); this._diagEntryOutcomes.push({ ip: pick.ip, ms: Date.now(), ok: false }); }
       throw e;
     }
     if (!this._want) { try { client.close(); } catch { /* ignore */ } throw new Error("connect aborted"); }
@@ -388,6 +406,14 @@ export class CoreBridge {
     // path-cost estimate (the dial component).
     phoenixShared.breaker.noteDialCost(Date.now() - establishStart);
     client._hollowBirth = { ip: pick ? pick.ip : null, slot: slotIndex, bornAt: Date.now() };
+    if (pick) this._diagEntryOutcomes.push({ ip: pick.ip, ms: Date.now(), ok: true });
+    if (slotIndex >= 0) {
+      const rec = this._diagSlots.get(slotIndex) || { fail: 0 };
+      rec.bornMs = Date.now(); rec.fail = 0;
+      this._diagSlots.set(slotIndex, rec);
+      this._diagEvents.push({ ms: Date.now(), text: `C${slotIndex} established entry ${pick ? pick.ip : "domain"}` });
+      this._diagObserve();
+    }
     if (pick) {
       this._edgeFailCounts.delete(pick.ip);
       this._edgeDisfavored.delete(pick.ip); // NP-1118-53: a success formally rehabilitates a probed candidate
@@ -442,7 +468,19 @@ export class CoreBridge {
     client.openStream = (opts) => {
       const s = origOpen(opts);
       gen.opens++;
-      s.opened.then(() => { gen.ok++; }, () => {});
+      const openStartMs = Date.now();
+      s.opened.then(() => { gen.ok++; this._diagHostStreak.delete(opts.host); }, (e) => {
+        const streak = (this._diagHostStreak.get(opts.host) || 0) + 1;
+        this._diagHostStreak.set(opts.host, streak);
+        this._diagLastFlowFailMs = Date.now();
+        this._diagFlow.push({
+          ms: Date.now(), host: opts.host, stage: "STREAM_OPEN",
+          err: String((e && (e.code || e.message)) || e),
+          durMs: Date.now() - openStartMs,
+          slot: client._hollowBirth ? client._hollowBirth.slot : null,
+          phoenix: Math.max(0, streak - 1), giveup: streak >= 3,
+        });
+      });
       this._rollDay(); this.stats.streams++;
       this._emit("stats", { stats: { ...this.stats } });
       let counted = false;
@@ -530,6 +568,8 @@ export class CoreBridge {
     this._degradedCreditMs = 0; // the next trigger re-accrues from evidence
     this._remeasuresSinceRecovery++;
     this.log(`edge auto re-measure: triggered (attempt ${this._remeasuresSinceRecovery} this degradation, healthy ${this.sessions.healthyCount()}/${this.sessions.size})`);
+    this._diagEvents.push({ ms: now, text: `reprobe attempt ${this._remeasuresSinceRecovery} healthy ${this.sessions.healthyCount()}/${this.sessions.size}` });
+    if (this._diagHeal && !this._diagHeal.recovered) this._diagHeal.reprobeMs = now;
     // NP-1118-59 (fix B): a watchdog around the measurement
     // itself. Fix B bounds every probe, but the bridge does not
     // trust that alone: if the injected measurement ever hangs
@@ -752,6 +792,99 @@ export class CoreBridge {
     if (this.bearerLock.length === 0) return null;
     return this.bearerLock.includes(this.edgeIp) ? this.edgeIp : this.bearerLock[0];
   }
+  // NP-1210-07: degrade-episode observation. Degraded = live 0 or
+  // <=1/4 of pool (design §6). On entry, retain a data snapshot for
+  // 5 minutes so a later export still shows the fault moment.
+  _diagObserve() {
+    const live = this.sessions.healthyCount(), pool = this.sessions.size;
+    const degraded = this._want && pool > 0 && (live === 0 || live * 4 <= pool);
+    if (degraded && (!this._diagHeal || this._diagHeal.recovered)) {
+      this._diagHeal = { degradeMs: Date.now(), reprobeMs: 0, result: "ONGOING", recovered: false };
+      this._diagEvents.push({ ms: Date.now(), text: `degrade ${live}/${pool}` });
+      this._diagEventSnap = { atMs: Date.now(), data: this._diagData({}) };
+    } else if (!degraded && this._diagHeal && !this._diagHeal.recovered && live > 0) {
+      this._diagHeal.recovered = true;
+      this._diagHeal.result = live >= pool ? "FULL" : "PARTIAL";
+      this._diagEvents.push({ ms: Date.now(), text: `recovered ${live}/${pool}` });
+    }
+  }
+
+  // Whitelist diag data (design §2). platform: {client, os, mode,
+  // proxy, tun, colo, ray, metaRttMs, metaAgeSec, srv, clockDiffMs,
+  // hideHosts}. Never includes PSK/token/paths (formatter sanitizes
+  // free text again).
+  _diagData(platform = {}) {
+    const now = Date.now();
+    const cand = this.edgeCandidates || [];
+    const entryId = (ip) => {
+      if (!ip) return "domain";
+      const i = cand.findIndex((c) => c.ip === ip);
+      return i >= 0 ? `e${i + 1}` : ip;
+    };
+    const carriers = [];
+    for (let slot = 0; slot < this.sessions.size; slot++) {
+      const rec = this._diagSlots.get(slot) || {};
+      const healthy = this.sessions.slotHealthy(slot);
+      carriers.push({
+        slot, entry: entryId(this._slotEdge.get(slot) || null),
+        state: healthy ? "OPEN" : (this._want ? (rec.deadMs ? "BACKOFF" : "BUILDING") : "DEAD"),
+        upSec: healthy && rec.bornMs ? Math.round((now - rec.bornMs) / 1000) : 0,
+        probeRttMs: null,
+        deadMs: rec.deadMs || null, deadReason: rec.deadReason || null,
+        fail: rec.fail || 0, weight: null, coolSec: 0,
+      });
+    }
+    this._diagEntryOutcomes = this._diagEntryOutcomes.filter((o) => now - o.ms < 5 * 60 * 1000);
+    const entries = cand.map((c, i) => {
+      const outs = this._diagEntryOutcomes.filter((o) => o.ip === c.ip);
+      const demoteAt = this._edgeDisfavored.get(c.ip);
+      return {
+        id: `e${i + 1}`, endpoint: `${c.ip}:443`, rank: i + 1,
+        rttLast: c.rttMs, rttEwma: null, rttMin: null, ageSec: null,
+        ok5m: outs.filter((o) => o.ok).length, fail5m: outs.filter((o) => !o.ok).length,
+        demoteSec: demoteAt ? Math.max(0, Math.round((demoteAt + this.edgeDemoteCooldownMs - now) / 1000)) : 0,
+      };
+    });
+    return {
+      genMs: now,
+      tzName: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+      snapLabel: "now",
+      client: platform.client || null, core: platform.client || null,
+      os: platform.os || null, mode: platform.mode || null,
+      proxy: platform.proxy || (this.socksPort ? `127.0.0.1:${this.socksPort}` : null),
+      tun: platform.tun || "off",
+      procUpSec: Math.round((now - this._diagProcStartMs) / 1000),
+      connUpSec: this.connectedSince ? Math.round((now - this.connectedSince) / 1000) : null,
+      sinceMs: this.connectedSince,
+      clockDiffMs: platform.clockDiffMs ?? null,
+      colo: platform.colo || null, ray: platform.ray || null,
+      metaRttMs: platform.metaRttMs ?? null, metaAgeSec: platform.metaAgeSec ?? null,
+      srv: platform.srv || null,
+      carriers, entries,
+      flowFails: this._diagFlow.list(),
+      phoenix: { try: phoenixShared.reopens, saved: phoenixShared.saved, giveup: Math.max(0, phoenixShared.reopens - phoenixShared.saved), bufDrop: 0, lastSavedAgeSec: null },
+      dns: null,
+      events: this._diagEvents.list(),
+      heal: this._diagHeal ? { ...this._diagHeal, ongoingSec: Math.round((now - this._diagHeal.degradeMs) / 1000) } : null,
+      hideHosts: !!platform.hideHosts,
+    };
+  }
+
+  // Export text: current state, plus the retained degrade snapshot
+  // when it is fresher than 5 minutes and differs from now (design
+  // §6/§7: fault-moment + current both present).
+  diagText(platform = {}, { full = false } = {}) {
+    const cur = this._diagData(platform);
+    const snap = this._diagEventSnap;
+    if (snap && Date.now() - snap.atMs < 5 * 60 * 1000 && Date.now() - snap.atMs > 5000) {
+      const d = new Date(snap.atMs);
+      const p = (n) => String(n).padStart(2, "0");
+      const eventData = { ...snap.data, ...platform, genMs: snap.atMs, snapLabel: `EVENT@${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`, hideHosts: !!platform.hideHosts };
+      return formatDiag(eventData, { full }) + "\n--- current ---\n" + formatDiag(cur, { full });
+    }
+    return formatDiag(cur, { full });
+  }
+
   snapshot() {
     return {
       state: this.state, detail: this.stateDetail,
@@ -768,6 +901,8 @@ export class CoreBridge {
       effectiveEdgeIp: this.effectiveEdgeIp(),
       bearerLock: this.bearerLock === null ? null : [...this.bearerLock],
       phoenixReopens: phoenixShared.reopens, phoenixSaved: phoenixShared.saved,
+      diagRecentFlowFail: Date.now() - this._diagLastFlowFailMs < 60000,
+      diagReprobed: !!(this._diagHeal && this._diagHeal.reprobeMs),
       stats: { ...this.stats },
     };
   }

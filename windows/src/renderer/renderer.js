@@ -243,6 +243,7 @@ async function refresh() {
     setControlValue("pac-port", s.settings.pacPort ?? "");
     $("pac-seg").textContent = s.settings.pacSeg || "（尚未生成，首次启用 PAC 时生成）";
     $("auto-connect").checked = s.settings.autoConnect !== false;
+    $("diag-hide-hosts").checked = !!s.settings.diagHideHosts;
     const tunMode = s.settings.proxyMode === "tun";
     const defRadio = $("edge-mode-default");
     if (defRadio) defRadio.disabled = tunMode;
@@ -279,6 +280,63 @@ $("edges-path").addEventListener("change", (e) => applySetting("edgesPath", e.ta
 $("pool-size").addEventListener("change", (e) => applySetting("poolSize", Number(e.target.value), e.target));
 $("pac-port").addEventListener("change", (e) => applySetting("pacPort", Number(e.target.value), e.target));
 $("auto-connect").addEventListener("change", (e) => applySetting("autoConnect", e.target.checked, e.target));
+$("diag-hide-hosts").addEventListener("change", (e) => applySetting("diagHideHosts", e.target.checked, e.target));
+
+// ---- NP-1210-07 diagnostic export + degrade banner -----------------------
+// Banner decision mirrors shared/diag.js bannerDecision (design §6):
+// all-dead >=10s, or <=1/4 >=30s after a reprobe, with a recent flow
+// failure; once per episode, 12s auto-hide, 15min cooldown after
+// recovery. Renderer is a classic script, so the pure logic is
+// duplicated here — shared/diag.js is the tested source of truth.
+let diagBannerState = {};
+let diagBannerTimer = null;
+function diagBannerDecision(state, nowMs, live, pool, reprobed, recentFlowFail) {
+  const s = { ...state };
+  const degraded = pool > 0 && (live === 0 || live * 4 <= pool);
+  if (!degraded) {
+    if (s.episodeStartMs != null) { s.episodeStartMs = null; s.cooldownUntilMs = nowMs + 15 * 60 * 1000; }
+    return { show: false, state: s };
+  }
+  if (s.episodeStartMs == null) { s.episodeStartMs = nowMs; s.episodeId = (s.episodeId || 0) + 1; }
+  const heldMs = nowMs - s.episodeStartMs;
+  const thresholdMet = live === 0 ? heldMs >= 10000 : heldMs >= 30000 && reprobed;
+  const show = thresholdMet && recentFlowFail && nowMs >= (s.cooldownUntilMs || 0)
+    && s.shownEpisodeId !== s.episodeId && s.dismissedEpisodeId !== s.episodeId;
+  if (show) s.shownEpisodeId = s.episodeId;
+  return { show, episodeId: s.episodeId, state: s };
+}
+function diagBannerTick() {
+  const live = snapshot.liveCarriers ?? 0, pool = snapshot.poolSize ?? 0;
+  const r = diagBannerDecision(diagBannerState, Date.now(), live, pool,
+    !!snapshot.diagReprobed, !!snapshot.diagRecentFlowFail);
+  diagBannerState = r.state;
+  if (r.show) {
+    $("diag-banner-text").textContent =
+      `连接异常：承载 ${live}/${pool}，已自动重测。点「复制诊断」发给维护者，可定位是入口、承载还是 DNS 问题，不含密码与令牌。`;
+    $("diag-banner").hidden = false;
+    clearTimeout(diagBannerTimer);
+    diagBannerTimer = setTimeout(() => { $("diag-banner").hidden = true; }, 12000);
+  }
+}
+async function copyDiagSummary(btn) {
+  const r = await window.hollow.copyDiag(false);
+  const old = btn.textContent;
+  btn.textContent = r && r.ok ? "已复制" : "复制失败";
+  setTimeout(() => { btn.textContent = old; }, 2000);
+}
+$("btn-copy-diag").addEventListener("click", (e) => copyDiagSummary(e.target));
+$("btn-banner-diag").addEventListener("click", async (e) => {
+  await copyDiagSummary(e.target);
+  $("diag-banner").hidden = true;
+});
+$("btn-banner-ignore").addEventListener("click", () => {
+  diagBannerState.dismissedEpisodeId = diagBannerState.episodeId;
+  $("diag-banner").hidden = true;
+});
+$("btn-diag-full").addEventListener("click", async () => {
+  const r = await window.hollow.copyDiag(true);
+  $("note-diag").textContent = r && r.ok ? `完整诊断已保存（${r.chars} 字符）` : "已取消";
+});
 
 // ---- import confirmation (correction 4): preview -> explicit click ----
 function showImportConfirm(preview) {
@@ -422,7 +480,7 @@ window.hollow.onEvent((ev) => {
   if (ev.type === "traffic") { trafficRates = { upRate: ev.upRate, downRate: ev.downRate }; snapshot.traffic = { up: ev.up, down: ev.down }; render(); }
   if (ev.type === "wizard-progress") { wizardMarkStep(ev.step, ev.state); }
 });
-setInterval(render, 1000);
+setInterval(() => { render(); diagBannerTick(); }, 1000);
 refresh();
 
 // ---- Deployment wizard (NP-1118-42) ----

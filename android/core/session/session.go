@@ -169,10 +169,14 @@ func (l *lineage) rotate(ctx context.Context, drainOld bool) error {
 	tport.attach(client)
 	client.OnCarrierDead = func(reason string) {
 		l.mu.Lock()
-		if l.client == client {
+		wasCurrent := l.client == client
+		if wasCurrent {
 			l.client = nil
 		}
 		l.mu.Unlock()
+		if wasCurrent {
+			l.pool.diagCarrierDead(l.idx, reason)
+		}
 		l.pool.refreshState()
 		if !l.pool.isStopping() {
 			l.signalDeath()
@@ -202,6 +206,7 @@ func (l *lineage) rotate(ctx context.Context, drainOld bool) error {
 	l.lastRTT = time.Since(dialStart)
 	l.mu.Unlock()
 	l.pool.noteRotation(l.lastRTT)
+	l.pool.diagEstablished(l.idx, pin)
 	if old != nil {
 		if drainOld {
 			l.trackDrain(old)
@@ -456,6 +461,10 @@ type Session struct {
 	phx        phoenixBreaker
 	phxReopens atomic.Int64
 	phxSaved   atomic.Int64
+
+	// NP-1210-07 diagnostic export state (diag.go).
+	diagOnce sync.Once
+	diag     *diagState
 }
 
 func (s *Session) isStopping() bool {
@@ -613,6 +622,9 @@ type StateSnapshot struct {
 	// flows saved by one (reached first byte after a reopen).
 	PhoenixReopens int64
 	PhoenixSaved   int64
+	// NP-1210-07 banner inputs (design §6).
+	DiagRecentFlowFail bool
+	DiagReprobed       bool
 }
 
 // State reads the presentation snapshot.
@@ -632,6 +644,7 @@ func (s *Session) State() StateSnapshot {
 	s.mu.Lock()
 	snap.State, snap.Detail, snap.SinceMs, snap.StreamsOK = s.state, s.detail, s.sinceMs, s.streamsOK
 	snap.PhoenixReopens, snap.PhoenixSaved = s.phxReopens.Load(), s.phxSaved.Load()
+	snap.DiagRecentFlowFail, snap.DiagReprobed = s.DiagBannerInputs()
 	snap.CarrierRTTMs = s.lastRTT.Milliseconds()
 	snap.SlotEdges = make([]string, len(lines))
 	for i := range lines {
@@ -729,7 +742,8 @@ func Start(cfg Config, tunFD int, protector Protector) (*Session, error) {
 // ONCE: the lineage rotates (or already has), and the retry re-picks
 // — another healthy lineage when one exists.
 func (s *Session) dialFlow(ip net.IP, port uint16) (net.Conn, error) {
-	deadline := time.Now().Add(10 * time.Second)
+	flowStart := time.Now()
+	deadline := flowStart.Add(10 * time.Second)
 	migrated := false
 	var exclude *lineage
 	for {
@@ -742,6 +756,7 @@ func (s *Session) dialFlow(ip net.IP, port uint16) (net.Conn, error) {
 			s.mu.Lock()
 			s.streamsOK++
 			s.mu.Unlock()
+			s.diagFlowOK(ip)
 			return conn, nil
 		}
 		var rej *core.OpenRejectError
@@ -751,6 +766,7 @@ func (s *Session) dialFlow(ip net.IP, port uint16) (net.Conn, error) {
 			exclude = lin
 			continue
 		}
+		s.diagFlowFail(ip, err, time.Since(flowStart).Milliseconds(), lin.idx)
 		return nil, err
 	}
 }

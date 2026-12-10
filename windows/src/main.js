@@ -27,6 +27,7 @@ import { deriveVerifier } from "../vendor/shared/protocol.js";
 import net from "node:net";
 import { HelperWatch } from "./helper-watch.js";
 import { planTunEnable, planCandidateRefresh, edgeModeDisabledInTun } from "./tun-policy.js";
+import { formatDiag } from "../vendor/shared/diag.js";
 import { TunGraceSupervisor, createStaleRestoreHandler, tunStatusView, modeFamily } from "./tun-supervisor.js";
 import { readNetcfgBackup } from "./netcfg-backup.js";
 import { execFile } from "node:child_process";
@@ -135,6 +136,7 @@ function getBridge() {
         if (!cfg.metaPath) { log("landing identification skipped: meta path not configured (pairing/config channel)"); return; }
         fetchMeta(cfg.workerUrl, { edgeIp: bridge ? bridge.edgeIp : null, path: cfg.metaPath })
           .then((m) => {
+            lastMeta = { ...m, atMs: Date.now() };
             log(`landing: colo ${m.colo || "?"} / country ${m.country || "?"}${bridge && bridge.edgeIp ? ` via edge ${bridge.edgeIp}` : " (default route)"}`);
             if (win && !win.isDestroyed()) win.webContents.send("hollow:meta", { ...m, edgeIp: bridge ? bridge.edgeIp : null });
           })
@@ -565,6 +567,31 @@ function createWindow() {
   win.on("close", (e) => { if (!app.isQuitting) { e.preventDefault(); win.hide(); } }); // close = to tray (plan §4)
   win.once("ready-to-show", () => win.show());
 }
+let lastMeta = null; // NP-1210-07: /meta cache for diag export
+
+// NP-1210-07 diagnostic export text. Core dead/absent still exports
+// UI-side fields with core=unreachable (design §1/§7).
+function diagExportText(full = false) {
+  const platform = {
+    client: app.getVersion(),
+    os: `${process.platform}/${process.arch}`,
+    mode: modeFamily(cfg.proxyMode) === "tun" ? "tun" : "system-proxy",
+    tun: modeFamily(cfg.proxyMode) === "tun" ? "on" : "off",
+    colo: lastMeta ? lastMeta.colo : null,
+    ray: lastMeta && lastMeta.ray ? String(lastMeta.ray).slice(0, 8) : null,
+    metaAgeSec: lastMeta ? Math.round((Date.now() - lastMeta.atMs) / 1000) : null,
+    hideHosts: !!cfg.diagHideHosts,
+  };
+  if (bridge) return bridge.diagText(platform, { full });
+  return formatDiag({
+    genMs: Date.now(), tzName: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+    coreUnreachable: true, client: platform.client, core: platform.client,
+    os: platform.os, mode: platform.mode, tun: platform.tun,
+    colo: platform.colo, ray: platform.ray, metaAgeSec: platform.metaAgeSec,
+    carriers: [], entries: [], flowFails: [], events: [], dns: null, hideHosts: platform.hideHosts,
+  }, { full });
+}
+
 function createTray() {
   const icon = nativeImage.createFromPath(path.join(here, "..", "assets", "tray.png"));
   tray = new Tray(icon);
@@ -574,6 +601,7 @@ function createTray() {
     { label: "断开", click: () => doDisconnect().catch((e) => log(`disconnect failed: ${e.message}`)) },
     { type: "separator" },
     { label: "显示主窗口", click: () => { if (win) { win.show(); win.focus(); } } },
+    { label: "复制诊断", click: () => { clipboard.writeText(diagExportText(false)); log("diag summary copied (tray)"); } },
     { label: "还原代理并退出", click: async () => { app.isQuitting = true; await doDisconnect(); await restoreProxyQuietly(); app.quit(); } },
   ]));
   tray.on("double-click", () => { if (win) win.isVisible() ? win.hide() : win.show(); });
@@ -756,7 +784,7 @@ ipcMain.handle("hollow:getState", () => ({
   netcfgBackup: (() => { try { const r = readNetcfgBackup(configDir()); return { kind: r.kind, problems: r.problems }; } catch { return { kind: "corrupt", problems: ["read failed"] }; } })(),
   ...(bridge ? bridge.snapshot() : { state: bridgeError ? "error" : "disconnected", detail: bridgeError || "", connectedSince: null, socksPort: null, queuedNow: 0, stats: null }),
   logs: logs.slice(-80),
-  settings: { workerUrl: cfg.workerUrl, socksPort: cfg.socksPort, proxyMode: cfg.proxyMode, configDir: configDir(), directHosts: cfg.directHosts || [], edgeMode: cfg.edgeMode || "default", preferredEdgeIp: cfg.preferredEdgeIp || null, metaPath: cfg.metaPath || "", edgesPath: cfg.edgesPath || "", poolSize: cfg.poolSize, pacPort: cfg.pacPort, pacSeg: cfg.pacSeg || "", autoConnect: cfg.autoConnect !== false, lastConnectedAt: cfg.lastConnectedAt || null },
+  settings: { workerUrl: cfg.workerUrl, socksPort: cfg.socksPort, proxyMode: cfg.proxyMode, configDir: configDir(), directHosts: cfg.directHosts || [], edgeMode: cfg.edgeMode || "default", preferredEdgeIp: cfg.preferredEdgeIp || null, metaPath: cfg.metaPath || "", edgesPath: cfg.edgesPath || "", poolSize: cfg.poolSize, pacPort: cfg.pacPort, pacSeg: cfg.pacSeg || "", autoConnect: cfg.autoConnect !== false, diagHideHosts: !!cfg.diagHideHosts, lastConnectedAt: cfg.lastConnectedAt || null },
   psk: pskStatus(),
   pskFileExists: fs.existsSync(path.join(configDir(), "psk.bin")),
 }));
@@ -822,6 +850,10 @@ ipcMain.handle("hollow:saveSettings", async (_e, s) => {
   if (s.autoConnect !== undefined && typeof s.autoConnect === "boolean" && s.autoConnect !== (cfg.autoConnect !== false)) {
     cfg = { ...cfg, autoConnect: s.autoConnect };
     log(`settings saved: autoConnect=${s.autoConnect}`);
+  }
+  if (s.diagHideHosts !== undefined && typeof s.diagHideHosts === "boolean" && s.diagHideHosts !== !!cfg.diagHideHosts) {
+    cfg = { ...cfg, diagHideHosts: s.diagHideHosts };
+    log(`settings saved: diagHideHosts=${s.diagHideHosts}`);
   }
   let pacPortChanged = false;
   if (s.pacPort !== undefined) {
@@ -1071,6 +1103,16 @@ ipcMain.handle("hollow:copyVerifier", () => {
 // NP-1118-01 (g): the diagnostics drawer copies the same log lines
 // the app keeps in memory — nothing new is collected.
 ipcMain.handle("hollow:copyLogs", () => { clipboard.writeText(logs.join("\n")); return { ok: true, lines: logs.length }; });
+// NP-1210-07: summary -> clipboard; full -> save-file dialog.
+ipcMain.handle("hollow:copyDiag", async (_e, { full } = {}) => {
+  const text = diagExportText(!!full);
+  if (!full) { clipboard.writeText(text); return { ok: true, chars: text.length }; }
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
+  const r = await dialog.showSaveDialog(win, { defaultPath: `hollow-diag-${stamp}.txt`, filters: [{ name: "Text", extensions: ["txt"] }] });
+  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+  fs.writeFileSync(r.filePath, text);
+  return { ok: true, chars: text.length, path: r.filePath };
+});
 ipcMain.handle("hollow:testConnection", async () => {
   // A real handshake against the configured Worker with the current PSK —
   // the pairing acceptance probe. Uses a throwaway client, not the bridge.

@@ -202,6 +202,7 @@ func (s *Session) refreshEdges() {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
+	s.diagReprobe()
 	s.refreshBootstrap(ctx)
 	list := s.fetchEdgesList(ctx)
 	ranked := s.measureEdges(ctx, list)
@@ -309,6 +310,7 @@ func (s *Session) noteEdgeFailure(ip string, err error) {
 		s.edgeDisfavored = map[string]bool{}
 	}
 	s.edgeFailCounts[ip]++
+	s.diagOutcome(ip, false)
 	if s.edgeFailCounts[ip] >= 3 {
 		s.edgeDisfavored[ip] = true
 	}
@@ -321,6 +323,7 @@ func (s *Session) noteEdgeSuccess(ip string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.diagOutcome(ip, true)
 	if s.edgeFailCounts != nil {
 		delete(s.edgeFailCounts, ip)
 	}

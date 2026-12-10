@@ -130,3 +130,11 @@ details.drawer pre { margin-top: var(--sp-2); }
 #edge-default-note { display: none; }
 #error-card[hidden] { display: none; }
 [hidden] { display: none !important; }
+
+/* NP-1210-07 degrade banner: non-modal, warning semantics. */
+.diag-banner {
+  margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-product-card);
+  background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-ink);
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+}
+.diag-banner[hidden] { display: none; }
