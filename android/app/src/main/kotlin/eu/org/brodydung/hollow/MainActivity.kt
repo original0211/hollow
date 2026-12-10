@@ -112,16 +112,27 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         HollowInit.ensure(this)
 
-        stateView = TextView(this).apply { textSize = 24f; text = "未连接" }
-        detailView = TextView(this)
-        readingsView = TextView(this).apply { textSize = 15f }
-        noticesView = TextView(this)
+        // NP-1210-01 token wiring (design v3.0.0): semantic colours
+        // from res/values/colors.xml (+ values-night), no literals.
+        stateView = TextView(this).apply {
+            textSize = 24f; text = "未连接"; setTextColor(getColor(R.color.ink))
+        }
+        detailView = TextView(this).apply { setTextColor(getColor(R.color.ink_2)) }
+        readingsView = TextView(this).apply {
+            textSize = 15f; setTextColor(getColor(R.color.ink))
+        }
+        noticesView = TextView(this).apply { setTextColor(getColor(R.color.ink_2)) }
 
         fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
             text = label
+            // S3 touch target floor: 48dp.
+            minHeight = (48 * resources.displayMetrics.density).toInt()
             setOnClickListener { onClick() }
         }
         mainButton = btn("连接") { onMainButton() }
+        // Primary action rides the brand accent (never an error state).
+        mainButton.setBackgroundColor(getColor(R.color.accent))
+        mainButton.setTextColor(getColor(R.color.accent_ink))
         retryButton = btn("一键重试") { retryConnection() }
         retryButton.visibility = View.GONE
 
@@ -130,7 +141,9 @@ class MainActivity : Activity() {
         errorCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            addView(TextView(this@MainActivity).apply { text = "连接失败"; textSize = 17f })
+            addView(TextView(this@MainActivity).apply {
+                text = "连接失败"; textSize = 17f; setTextColor(getColor(R.color.danger))
+            })
             addView(errorBody)
             addView(btn("查看原始详情") {
                 errorDetail.visibility = if (errorDetail.visibility == View.GONE) View.VISIBLE else View.GONE
@@ -244,7 +257,10 @@ class MainActivity : Activity() {
             })
             addView(diagBody)
         }
-        setContentView(ScrollView(this).apply { addView(layout) })
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(getColor(R.color.paper))
+            addView(layout)
+        })
         // Crash surfacing (M3-5): a marker from a previous run's
         // uncaught exception is shown once, then cleared.
         try {
@@ -330,6 +346,7 @@ class MainActivity : Activity() {
             JSONObject(Hollowcore.vpnStateJSON())
         } catch (e: Exception) {
             stateView.text = "状态读取失败"
+            stateView.setTextColor(getColor(R.color.danger))
             detailView.text = e.message ?: ""
             return
         }
@@ -351,6 +368,14 @@ class MainActivity : Activity() {
             state == "error" -> "● 连接失败"
             else -> "● 未连接"
         }
+        // Status colour rides the semantic state tokens; the brand
+        // accent is never used for an error state.
+        stateView.setTextColor(getColor(when {
+            state == "revoked" || slotLost || state == "error" -> R.color.danger
+            state == "connected" -> R.color.success
+            state == "connecting" -> R.color.warning
+            else -> R.color.ink
+        }))
         if (slotLost && !slotLostLogged) {
             slotLostLogged = true
             log.append("\n核心自报已连接，但系统默认网络不是 VPN——槽位已不在 Hollow，按被接管呈现")
