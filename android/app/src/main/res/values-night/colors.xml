@@ -1,23 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- NP-1210-01 design tokens v3.0.0 (S3 product surface), dark set.
+<!-- NP-1210-01 design tokens v3.0.1 (S3 product surface), dark set.
      Values copied 1:1 from ~/workspace/design-tokens/tokens.css (the
      single source). "surface" is the tokens.css white role.
      Re-verify against tokens.css by 2026-12-24 (hard-intercept switch
      date) before renewing this copy. Brand accent is never an error
      colour: errors ride danger. -->
 <resources>
-    <color name="paper">#131311</color>
-    <color name="surface">#1C1C19</color>
-    <color name="ink">#ECECE6</color>
-    <color name="ink_2">#A9A9A1</color>
-    <color name="ink_3">#75756E</color>
-    <color name="line">#2C2C28</color>
-    <color name="border_strong">#6E6E66</color>
-    <color name="accent">#E06A5E</color>
-    <color name="danger">#F26D5B</color>
-    <color name="success">#4CAF6D</color>
-    <color name="warning">#D99A2B</color>
-    <color name="info">#6AA6FF</color>
+    <color name="paper">#131311</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="surface">#1C1C19</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="ink">#ECECE6</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="ink_2">#A9A9A1</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="ink_3">#75756E</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="line">#2C2C28</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="border_strong">#6E6E66</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="accent">#E06A5E</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="danger">#F26D5B</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="success">#4CAF6D</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="warning">#D99A2B</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="info">#6AA6FF</color> <!-- token-lint: allow expires 2026-12-24 -->
     <!-- text on accent/danger fills, both themes -->
-    <color name="accent_ink">#FFFFFF</color>
+    <color name="on_accent">#1A1A1A</color> <!-- token-lint: allow expires 2026-12-24 -->
 </resources>

@@ -132,7 +132,7 @@ class MainActivity : Activity() {
         mainButton = btn("连接") { onMainButton() }
         // Primary action rides the brand accent (never an error state).
         mainButton.setBackgroundColor(getColor(R.color.accent))
-        mainButton.setTextColor(getColor(R.color.accent_ink))
+        mainButton.setTextColor(getColor(R.color.on_accent))
         retryButton = btn("一键重试") { retryConnection() }
         retryButton.visibility = View.GONE
 

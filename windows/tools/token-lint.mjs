@@ -9,7 +9,7 @@
 // is reported as an explicit EXPIRED error (not a silent skip), and
 // from the hard-gate date 2026-12-24 both literal violations and
 // expired/malformed allows FAIL the check (exit 1). Renewal means
-// re-verifying the local token tables against tokens.css v3.0.0 and
+// re-verifying the local token tables against tokens.css v3.0.1 and
 // only then moving the expiry dates — before 2026-12-24.
 // Known blind spots of lint_tokens.py (registered with the design
 // line): it does not scan .kt/.xml and only matches #RRGGBB.

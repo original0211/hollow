@@ -1,4 +1,4 @@
-/* NP-1210-01 design tokens v3.0.0 (S3 product surface). The semantic
+/* NP-1210-01 design tokens v3.0.1 (S3 product surface). The semantic
    table below is copied 1:1 from ~/workspace/design-tokens/tokens.css
    (the single source; generated file, never hand-edited there or here
    without re-checking it). Literal values are the sanctioned local
@@ -23,6 +23,7 @@
   --success: #1B6B3A; /* token-lint: allow expires 2026-12-24 */
   --warning: #8A5A00; /* token-lint: allow expires 2026-12-24 */
   --info: #175CD3; /* token-lint: allow expires 2026-12-24 */
+  --on-accent: #FFFFFF; /* token-lint: allow expires 2026-12-24 */
   --font: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   --radius-product: 6px; --radius-product-card: 8px;
   /* Component aliases (theme-adaptive through the semantic vars). */
@@ -31,7 +32,7 @@
   --sub: var(--ink-2);
   --field-line: var(--border-strong);
   --field-bg: var(--white);
-  --accent-ink: #FFFFFF; /* token-lint: allow expires 2026-12-24 (text on accent/danger fills, both themes) */
+  --accent-ink: var(--on-accent); /* text on accent/danger fills (NP-1210-04) */
   --ok: var(--success);
   --amber: var(--warning);
   --warn-bg: color-mix(in srgb, var(--warning) 12%, var(--paper)); /* derived from warning */
@@ -58,6 +59,7 @@
     --success: #4CAF6D; /* token-lint: allow expires 2026-12-24 */
     --warning: #D99A2B; /* token-lint: allow expires 2026-12-24 */
     --info: #6AA6FF; /* token-lint: allow expires 2026-12-24 */
+    --on-accent: #1A1A1A; /* token-lint: allow expires 2026-12-24 */
     --pre-bg: var(--paper); /* code block stays near-black in dark theme */
     --pre-ink: color-mix(in srgb, var(--success) 78%, var(--ink)); /* derived from success; dark override, 8.17:1 on pre-bg (NP-1210-03) */
   }
