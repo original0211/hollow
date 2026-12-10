@@ -82,6 +82,10 @@ type wsTransport struct {
 	done     chan struct{}
 	once     sync.Once
 	counters *byteCounters // may be nil (tests)
+	// lastInbound (unix nano) refreshes on every inbound message
+	// and pong — the missed-pong test for suspect-unscheduling
+	// (NP-1210-09) and the silence bound share this signal.
+	lastInbound atomic.Int64
 }
 
 // dialCarrier dials the WS carrier over the given dial function
@@ -138,8 +142,10 @@ func (t *wsTransport) attach(client *core.HollowClient) {
 	// it here (gorilla dispatches control frames inside its read
 	// path, so a pongs-only carrier still refreshes).
 	t.refreshReadDeadline()
+	t.lastInbound.Store(time.Now().UnixNano())
 	t.conn.SetPongHandler(func(string) error {
 		t.refreshReadDeadline()
+		t.lastInbound.Store(time.Now().UnixNano())
 		return nil
 	})
 	t.client = client
@@ -155,6 +161,7 @@ func (t *wsTransport) readLoop() {
 			return
 		}
 		t.refreshReadDeadline()
+		t.lastInbound.Store(time.Now().UnixNano())
 		if t.counters != nil {
 			t.counters.down.Add(int64(len(msg)))
 		}
@@ -163,7 +170,7 @@ func (t *wsTransport) readLoop() {
 }
 
 func (t *wsTransport) pingLoop() {
-	tick := time.NewTicker(30 * time.Second)
+	tick := time.NewTicker(pingInterval)
 	defer tick.Stop()
 	for {
 		select {

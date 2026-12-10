@@ -5,7 +5,7 @@
 // QR, or an OS-delivered hollow:// link — is staged in memory only and
 // applied solely after the in-app confirmation (red-team correction 4);
 // payloads are never logged.
-import { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, dialog, clipboard } from "electron";
+import { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, dialog, clipboard, powerMonitor } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -632,6 +632,15 @@ else {
   });
   app.on("open-url", (e, url) => { e.preventDefault(); if (url.startsWith("hollow://")) stageImport(url, "os-link"); });
   app.whenReady().then(async () => {
+    // NP-1210-09: wake/unlock reprobe — carriers may have died
+    // silently during sleep; probe every slot instead of waiting
+    // out the silence bound while showing "connected".
+    for (const ev of ["resume", "unlock-screen"]) {
+      powerMonitor.on(ev, () => {
+        log(`powerMonitor ${ev}: reprobing carriers`);
+        if (bridge) void bridge.reprobeAll(ev);
+      });
+    }
     try { app.setAsDefaultProtocolClient("hollow"); } catch { /* dev/unpacked may refuse */ }
     // First-run PSK (NP-1114-35, closing the NP-1114-23 note): create the
     // PSK at STARTUP when it is simply missing, so the verifier V is

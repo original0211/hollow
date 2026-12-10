@@ -155,6 +155,17 @@ var (
 	lastMetaAtMs int64
 )
 
+// Reprobe runs the wake/network-change carrier reprobe
+// (NP-1210-09) on the live session, if any. Async: returns at once.
+func Reprobe(reason string) {
+	mu.Lock()
+	s := current
+	mu.Unlock()
+	if s != nil {
+		go s.Reprobe(reason)
+	}
+}
+
 // DiagText renders the one-tap diagnostic export (HOLLOW-DIAG/1).
 // No live session still exports UI-side fields, core=unreachable.
 func DiagText(full, hideHosts bool) string {
@@ -279,6 +290,7 @@ func VPNStateJSON() string {
 		PhoenixSaved   int64                   `json:"phoenixSaved"`
 		DiagRecentFlowFail bool                `json:"diagRecentFlowFail"`
 		DiagReprobed       bool                `json:"diagReprobed"`
-	}{snap.State, snap.Detail, snap.SinceMs, snap.Carriers, snap.StreamsOK, stats, configured, wsURL, keyID, snap.TrafficUp, snap.TrafficDown, snap.CarrierRTTMs, snap.LiveCarriers, snap.PoolSize, snap.SlotEdges, snap.EdgeCandidates, snap.PhoenixReopens, snap.PhoenixSaved, snap.DiagRecentFlowFail, snap.DiagReprobed})
+		Reprobing          bool                `json:"reprobing"`
+	}{snap.State, snap.Detail, snap.SinceMs, snap.Carriers, snap.StreamsOK, stats, configured, wsURL, keyID, snap.TrafficUp, snap.TrafficDown, snap.CarrierRTTMs, snap.LiveCarriers, snap.PoolSize, snap.SlotEdges, snap.EdgeCandidates, snap.PhoenixReopens, snap.PhoenixSaved, snap.DiagRecentFlowFail, snap.DiagReprobed, snap.Reprobing})
 	return string(out)
 }

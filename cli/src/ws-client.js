@@ -92,6 +92,10 @@ function makeTransport(socket, head, pingIntervalMs) {
     closeCarrier() { closeWith(1000); },
     onMessage(cb) { msgCb = cb; },
     onClose(cb) { closeCb = cb; },
+    // NP-1210-09 suspect-unscheduling surface: last inbound frame
+    // time + this carrier's ping interval (missed-pong test).
+    lastInboundAt: () => lastInboundAt,
+    pingIntervalMs: pingIntervalMs || null,
   };
 
   function closeWith(code) {
@@ -173,8 +177,9 @@ function makeTransport(socket, head, pingIntervalMs) {
   });
 
   if (pingIntervalMs) {
-    // §2-5: idle liveness probes de-periodized to 75-150s; the caller passes a
-    // value already randomized in that range.
+    // §2-5: idle liveness probes de-periodized to 45-75s (NP-1210-09,
+    // tightened from 75-150s); the caller passes a value already
+    // randomized in that range. Death bound stays two cycles.
     pingTimer = setInterval(() => {
       if (closed) return;
       // NP-1118-66 (S2): pong deadline. A peer whose TCP is alive

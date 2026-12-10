@@ -1,7 +1,8 @@
 // NP-1210-07 one-tap diagnostic export (HOLLOW-DIAG/1).
 // Pure formatter + sanitizer + banner logic, shared by the Windows
-// bridge; android/core/diag mirrors this file byte-for-byte in output
-// (golden-fixture tests on both sides pin the format).
+// bridge; android/core/diag mirrors this file. Golden-fixture tests
+// on both sides pin the same marker lines + length budget (the gen
+// line carries local time, so pinning is marker-level, NP-1210-08).
 //
 // Privacy (design §3): the input is a whitelist shape built by the
 // platform aggregator — never a config dump. Every free-text field
@@ -13,7 +14,7 @@
 export function sanitize(text) {
   let s = String(text ?? "");
   s = s.replace(/([A-Za-z0-9_-]*?(?:token|key|psk|secret|password|passwd|auth)[A-Za-z0-9_-]*)=([^\s&;]+)/gi, "$1=***");
-  s = s.replace(/\b[0-9a-fA-F]{32,}\b/g, "***");
+  s = s.replace(/\b(?:0x)?[0-9a-fA-F]{32,}\b/g, "***");
   s = s.replace(/https?:\/\/([^\s/:?#]+)(?::\d+)?(?:[/?#][^\s]*)?/gi, "$1");
   s = s.replace(/\s+/g, " ").trim();
   return s.slice(0, 120);
@@ -103,7 +104,7 @@ export function formatDiag(d, opts = {}) {
     return ` -${fmtDur(age(f.ms) ?? 0)} ${shown} stage=${f.stage || "-"} err=${sanitize(f.err || "-")} dur=${num(f.durMs, "ms")} slot=${f.slot ?? "-"} phoenix=${f.phoenix ?? 0}${f.giveup ? " giveup" : ""}`;
   });
   const ph = d.phoenix || {};
-  const phLine = `phoenix conn: try=${ph.try ?? 0} saved=${ph.saved ?? 0} giveup=${ph.giveup ?? 0} buf_drop=${ph.bufDrop ?? 0} last_saved=${ph.lastSavedAgeSec == null ? "-" : "-" + fmtDur(ph.lastSavedAgeSec)}`;
+  const phLine = `phoenix conn: try=${ph.try ?? 0} saved=${ph.saved ?? 0} giveup=~${ph.giveup ?? 0} buf_drop=${ph.bufDrop == null ? "-" : ph.bufDrop} last_saved=${ph.lastSavedAgeSec == null ? "-" : "-" + fmtDur(ph.lastSavedAgeSec)}`;
   let dnsLines = [];
   if (d.dns) {
     const dn = d.dns;

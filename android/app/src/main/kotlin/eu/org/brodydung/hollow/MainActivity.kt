@@ -207,7 +207,7 @@ class MainActivity : Activity() {
             addView(autoConnectSwitch)
             addView(autoConnectNote)
             diagHideSwitch = Switch(this@MainActivity).apply {
-                text = "诊断隐藏目标域名（默认关）"
+                text = "诊断隐藏目标域名（默认关，防随手读不防反推）"
                 minHeight = (48 * resources.displayMetrics.density).toInt()
                 isChecked = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_DIAG_HIDE_HOSTS, false)
                 setOnCheckedChangeListener { _, checked ->
@@ -451,6 +451,7 @@ class MainActivity : Activity() {
         // carrier state as a working VPN.
         val slotLost = state == "connected" && !defaultNetworkIsVpn()
         stateView.text = when {
+            st.optBoolean("reprobing") -> "● 复探中…"
             state == "revoked" || slotLost -> "● VPN 已被其他应用接管"
             state == "connected" -> "● 已连接"
             state == "connecting" -> "● 连接中…"

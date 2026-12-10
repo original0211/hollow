@@ -26,7 +26,10 @@ export function backoffDelay(failures, baseMs = 1000, capMs = 60000, rnd = Math.
 }
 
 export class CoreBridge {
-  constructor({ workerUrl, psk, keyId = 1, log = () => {}, makeTransport = null, rotationMs = ROTATION_MS, backoffBaseMs = 1000, backoffCapMs = 60000, edgeIp = null, poolSize = 4, edgeCandidates = null, establishTimeoutMs = 20000, edgeDemoteCooldownMs = 120000, edgeRemeasureAfterMs = 60000, edgeRemeasureMinIntervalMs = 300000, remeasureTickMs = 10000, measureEdgesFn = null, edgeEarlyDeathMs = 120000, remeasureTimeoutMs = 180000, edgeSelfHealExhaustAfter = 3, edgeSelfHealExhaustMs = 600000 }) {
+  constructor({ workerUrl, psk, keyId = 1, log = () => {}, makeTransport = null, rotationMs = ROTATION_MS, backoffBaseMs = 1000, backoffCapMs = 60000, edgeIp = null, poolSize = 4, edgeCandidates = null, establishTimeoutMs = 20000, edgeDemoteCooldownMs = 120000, edgeRemeasureAfterMs = 60000, edgeRemeasureMinIntervalMs = 300000, remeasureTickMs = 10000, measureEdgesFn = null, edgeEarlyDeathMs = 120000, remeasureTimeoutMs = 180000, edgeSelfHealExhaustAfter = 3, edgeSelfHealExhaustMs = 600000, suspectFirstByteMs = null, reprobeTimeoutMs = 10000 }) {
+    this.suspectFirstByteMs = suspectFirstByteMs; // test override (NP-1210-09)
+    this.reprobeTimeoutMs = reprobeTimeoutMs;
+    this._reprobing = false;
     this.workerUrl = workerUrl;
     this.psk = psk;
     this.keyId = keyId;
@@ -121,12 +124,14 @@ export class CoreBridge {
     // or undefined for "the bridge default" (the single-pin /
     // bearer-lock path). Injected factories may ignore the argument.
     this.makeTransport = makeTransport || (async (dialIp) => {
-      const pingMs = 75000 + Math.floor(Math.random() * 75000); // §2-5 randomized keepalive
+      const pingMs = 45000 + Math.floor(Math.random() * 30000); // §2-5 randomized keepalive 45-75s (NP-1210-09)
       const remainMs = this._attemptDeadline ? Math.max(1, this._attemptDeadline - Date.now()) : null;
       const raw = await connectWs(this.workerUrl, { pingIntervalMs: pingMs, edgeIp: dialIp !== undefined ? dialIp : this.effectiveEdgeIp(), userAgent: "HollowClient/0.1", timeoutMs: remainMs });
       return {
         send: (b) => raw.send(b), close: () => raw.close(), closeCarrier: () => raw.close(),
         onMessage: (cb) => raw.onMessage(cb), onClose: (cb) => raw.onClose(cb),
+        lastInboundAt: raw.lastInboundAt ? () => raw.lastInboundAt() : null,
+        pingIntervalMs: raw.pingIntervalMs ?? null,
       };
     });
     this.state = "disconnected"; // disconnected|connecting|connected|reconnecting|error
@@ -505,8 +510,50 @@ export class CoreBridge {
       // way). Both branches settle: resolve = established, reject =
       // refused or carrier died mid-queue.
       s.opened.then(settle, settle);
+      // NP-1210-09 suspect-unscheduling: first-byte watchdog. Armed
+      // at the first write after OPEN_OK; if no data byte arrives
+      // within max(8s, 3x entry RTT) capped 20s (20s with no RTT
+      // data) AND the carrier has missed a pong (inbound silence
+      // longer than its ping interval), mark the carrier suspect:
+      // pick() skips it for new streams until an inbound frame
+      // clears it. Not a death declaration; the 2-cycle bound and
+      // existing streams are untouched.
+      let firstByteTimer = null;
+      const disarmFirstByte = () => { if (firstByteTimer) { clearTimeout(firstByteTimer); firstByteTimer = null; } };
+      const origWrite = s.write ? s.write.bind(s) : () => false;
+      s.write = (data) => {
+        const ok = origWrite(data);
+        if (ok && !firstByteTimer && s.state === "open") {
+          const ip = client._hollowBirth ? client._hollowBirth.ip : null;
+          const cand = ip ? (this.edgeCandidates || []).find((c) => c.ip === ip) : null;
+          const rtt = cand && cand.rttMs;
+          const thresholdMs = this.suspectFirstByteMs ?? (rtt ? Math.min(20000, Math.max(8000, 3 * rtt)) : 20000);
+          firstByteTimer = setTimeout(() => {
+            firstByteTimer = null;
+            const t = client.transport;
+            if (t && t.lastInboundAt && t.pingIntervalMs
+                && Date.now() - t.lastInboundAt() > t.pingIntervalMs
+                && !client._hollowSuspect) {
+              client._hollowSuspect = true;
+              const slot = client._hollowBirth ? client._hollowBirth.slot : null;
+              this._diagEvents.push({ ms: Date.now(), text: `C${slot} suspect (missed pong + first-byte timeout ${Math.round(thresholdMs / 1000)}s), unscheduled` });
+              this.log(`carrier suspect: slot ${slot} unscheduled for new streams`);
+            }
+          }, thresholdMs);
+        }
+        return ok;
+      };
+      let userOnData = null;
+      Object.defineProperty(s, "onData", {
+        get: () => userOnData,
+        set: (cb) => {
+          userOnData = cb ? (chunk) => { disarmFirstByte(); cb(chunk); } : cb;
+        },
+        configurable: true,
+      });
+      s.opened.then(null, disarmFirstByte);
       const origReset = s.reset.bind(s);
-      s.reset = (code) => { settle(); origReset(code); };
+      s.reset = (code) => { settle(); disarmFirstByte(); origReset(code); };
       return s;
     };
     return client;
@@ -831,7 +878,10 @@ export class CoreBridge {
         upSec: healthy && rec.bornMs ? Math.round((now - rec.bornMs) / 1000) : 0,
         probeRttMs: null,
         deadMs: rec.deadMs || null, deadReason: rec.deadReason || null,
-        fail: rec.fail || 0, weight: null, coolSec: 0,
+        fail: rec.fail || 0, weight: null,
+        // NP-1210-09: real remaining demotion cooldown of this
+        // slot's pinned entry (was a hard-coded fake zero).
+        coolSec: (() => { const at = this._edgeDisfavored.get(this._slotEdge.get(slot)); return at ? Math.max(0, Math.round((at + this.edgeDemoteCooldownMs - now) / 1000)) : 0; })(),
       });
     }
     this._diagEntryOutcomes = this._diagEntryOutcomes.filter((o) => now - o.ms < 5 * 60 * 1000);
@@ -862,7 +912,7 @@ export class CoreBridge {
       srv: platform.srv || null,
       carriers, entries,
       flowFails: this._diagFlow.list(),
-      phoenix: { try: phoenixShared.reopens, saved: phoenixShared.saved, giveup: Math.max(0, phoenixShared.reopens - phoenixShared.saved), bufDrop: 0, lastSavedAgeSec: null },
+      phoenix: { try: phoenixShared.reopens, saved: phoenixShared.saved, giveup: Math.max(0, phoenixShared.reopens - phoenixShared.saved), bufDrop: null, lastSavedAgeSec: null },
       dns: null,
       events: this._diagEvents.list(),
       heal: this._diagHeal ? { ...this._diagHeal, ongoingSec: Math.round((now - this._diagHeal.degradeMs) / 1000) } : null,
@@ -885,6 +935,49 @@ export class CoreBridge {
     return formatDiag(cur, { full });
   }
 
+  // NP-1210-09 wake/network-change reprobe: probe every live slot
+  // with a stream open to the Worker host (10 s bound, high-RTT
+  // tolerant); one failure rebuilds that slot, >=2 rebuilds all.
+  // Rebuild = close the carrier; the lineage redials through the
+  // ordinary death path. Events land in the diag ring.
+  async reprobeAll(reason) {
+    if (this._reprobing || !this._want) return { probed: 0, failed: 0, skipped: true };
+    this._reprobing = true;
+    this._emit("state", this.snapshot());
+    const host = "8.8.8.8"; // well-known TCP endpoint; OPEN proves carrier+egress
+    this._diagEvents.push({ ms: Date.now(), text: `wake reprobe (${reason})` });
+    const slots = [];
+    for (let i = 0; i < this.sessions.size; i++) {
+      const c = this.sessions.slotClient(i);
+      if (c) slots.push({ slot: i, client: c });
+    }
+    const results = await Promise.all(slots.map(async ({ slot, client }) => {
+      try {
+        const s = client.openStream({ host, port: 443 });
+        await Promise.race([
+          s.opened,
+          new Promise((_, rej) => setTimeout(() => rej(new Error("reprobe timeout")), this.reprobeTimeoutMs)),
+        ]);
+        try { s.reset(); } catch { /* ignore */ }
+        return { slot, client, ok: true };
+      } catch {
+        return { slot, client, ok: false };
+      }
+    }));
+    const failed = results.filter((r) => !r.ok);
+    this._diagEvents.push({ ms: Date.now(), text: `reprobe result ${results.length - failed.length}/${results.length} ok (${reason})` });
+    const rebuild = failed.length >= 2 ? results : failed;
+    for (const r of rebuild) {
+      try { r.client.close(); } catch { /* ignore */ }
+    }
+    if (rebuild.length) {
+      this._diagEvents.push({ ms: Date.now(), text: `reprobe rebuild slots ${rebuild.map((r) => r.slot).join(",")}` });
+    }
+    this._reprobing = false;
+    this._emit("state", this.snapshot());
+    return { probed: results.length, failed: failed.length };
+  }
+
   snapshot() {
     return {
       state: this.state, detail: this.stateDetail,
@@ -903,6 +996,7 @@ export class CoreBridge {
       phoenixReopens: phoenixShared.reopens, phoenixSaved: phoenixShared.saved,
       diagRecentFlowFail: Date.now() - this._diagLastFlowFailMs < 60000,
       diagReprobed: !!(this._diagHeal && this._diagHeal.reprobeMs),
+      reprobing: this._reprobing,
       stats: { ...this.stats },
     };
   }

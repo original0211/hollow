@@ -71,6 +71,7 @@ function humanizeError(raw) {
 // ---- (a) status hero --------------------------------------------------
 function stateView() {
   const st = snapshot.state;
+  if (snapshot.reprobing) return { label: "复探中…", dot: "busy", detail: "刚唤醒或网络切换，正在逐槽探活承载…" };
   if (st === "connected") {
     if (snapshot.poolSize > 0 && snapshot.liveCarriers < snapshot.poolSize) {
       if (snapshot.edgeSelfHeal === "exhausted") {

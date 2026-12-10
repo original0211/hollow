@@ -17,7 +17,7 @@ import (
 
 var (
 	reSecretKV = regexp.MustCompile(`(?i)([A-Za-z0-9_-]*?(?:token|key|psk|secret|password|passwd|auth)[A-Za-z0-9_-]*)=([^\s&;]+)`)
-	reLongHex  = regexp.MustCompile(`\b[0-9a-fA-F]{32,}\b`)
+	reLongHex  = regexp.MustCompile(`\b(?:0x)?[0-9a-fA-F]{32,}\b`)
 	reURL      = regexp.MustCompile(`(?i)https?://([^\s/:?#]+)(?::\d+)?(?:[/?#][^\s]*)?`)
 	reSpace    = regexp.MustCompile(`\s+`)
 	reScheme   = regexp.MustCompile(`(?i)^[a-z][a-z0-9+.-]*://`)
@@ -158,7 +158,8 @@ type FlowFail struct {
 }
 
 type Phoenix struct {
-	Try, Saved, Giveup, BufDrop int64
+	Try, Saved, Giveup int64
+	BufDrop            *int64 // nil = unmeasured, renders "-" (NP-1210-09)
 	LastSavedAgeSec             *int64
 }
 
@@ -373,8 +374,12 @@ func Format(d Data, full bool) string {
 	if ph.LastSavedAgeSec != nil {
 		lastSaved = "-" + FmtDur(ph.LastSavedAgeSec)
 	}
-	phLine := fmt.Sprintf("phoenix conn: try=%d saved=%d giveup=%d buf_drop=%d last_saved=%s",
-		ph.Try, ph.Saved, ph.Giveup, ph.BufDrop, lastSaved)
+	bufDrop := "-"
+	if ph.BufDrop != nil {
+		bufDrop = fmt.Sprintf("%d", *ph.BufDrop)
+	}
+	phLine := fmt.Sprintf("phoenix conn: try=%d saved=%d giveup=~%d buf_drop=%s last_saved=%s",
+		ph.Try, ph.Saved, ph.Giveup, bufDrop, lastSaved)
 	var dnsLines []string
 	if d.DNS != nil {
 		dn := d.DNS

@@ -200,3 +200,25 @@ test("pool migration: 0x06 at the budget retries away from the failed session", 
     echo.close();
   }
 });
+
+// NP-1210-09: suspect carriers are skipped for new streams until an
+// inbound frame clears them; all-suspect falls back to normal pick.
+test("pool pick: suspect skipped, fresh inbound clears, all-suspect fallback", () => {
+  const sessions = new SessionManager({
+    establish: async () => { throw new Error("not used"); },
+    size: 2, rotationMs: 0, log: () => {},
+  });
+  const a = fakeClient(), b = fakeClient();
+  let lastInbound = Date.now() - 60_000;
+  a.transport = { lastInboundAt: () => lastInbound, pingIntervalMs: 45_000 };
+  sessions.adopt(a); sessions.adopt(b);
+  a._hollowSuspect = true;
+  for (let i = 0; i < 4; i++) assert.equal(sessions.pick(), b, "suspect skipped");
+  lastInbound = Date.now(); // inbound frame arrives
+  const picks = new Set([sessions.pick(), sessions.pick(), sessions.pick(), sessions.pick()]);
+  assert.ok(picks.has(a), "cleared suspect schedulable again");
+  assert.equal(a._hollowSuspect, false);
+  a._hollowSuspect = true; lastInbound = Date.now() - 60_000;
+  b._hollowSuspect = true;
+  assert.ok(sessions.pick(), "all-suspect still places");
+});

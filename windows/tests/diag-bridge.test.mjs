@@ -60,3 +60,99 @@ test("diag flow-fail ring + hideHosts via instrumented client", async () => {
   assert.equal(bridge.snapshot().diagRecentFlowFail, true);
   await bridge.disconnect();
 });
+
+// NP-1210-08 note 4: the renderer duplicates bannerDecision (classic
+// script); feed both implementations the same vectors so a one-sided
+// threshold change fails here.
+test("renderer banner mirror matches shared bannerDecision on vectors", async () => {
+  const fs = await import("node:fs");
+  const src = fs.readFileSync(new URL("../src/renderer/renderer.js", import.meta.url), "utf8");
+  const m = src.match(/function diagBannerDecision[\s\S]*?\n}/);
+  assert.ok(m, "renderer mirror not found");
+  const mirror = eval(`(${m[0].replace("function diagBannerDecision", "function")})`);
+  const { bannerDecision } = await import("../vendor/shared/diag.js");
+  const vectors = [
+    [0, 0, 4, false, true], [10_000, 0, 4, false, true], [20_000, 0, 4, false, true],
+    [30_000, 4, 4, false, false], [40_000, 1, 4, true, true], [80_000, 1, 4, true, true],
+    [1_000_000, 1, 4, true, true], [1_100_000, 4, 4, false, false],
+    [1_200_000, 1, 4, false, true], [1_300_000, 1, 4, false, true],
+  ];
+  let a = {}, b = {};
+  for (const [nowMs, live, pool, reprobed, recentFlowFail] of vectors) {
+    const ra = bannerDecision(a, { nowMs, live, pool, reprobed, recentFlowFail }); a = ra.state;
+    const rb = mirror(b, nowMs, live, pool, reprobed, recentFlowFail); b = rb.state;
+    assert.equal(rb.show, ra.show, `vector ${nowMs} live=${live}`);
+  }
+});
+
+// NP-1210-09: missed pong + first-byte timeout marks suspect;
+// data arrival disarms.
+test("suspect marking: first-byte timeout with missed pong", async () => {
+  const bridge = new CoreBridge({
+    workerUrl: "wss://hollow.example.workers.dev/",
+    psk: PSK, poolSize: 2, suspectFirstByteMs: 40,
+    makeTransport: async () => { throw new Error("nope"); },
+  });
+  const mkStream = () => ({
+    id: 1, state: "open", opened: Promise.resolve(), onQueued: null,
+    onData: null, write: () => true, reset() {},
+  });
+  const dead = {
+    _hollowBirth: { slot: 0, ip: null, bornAt: Date.now() },
+    transport: { lastInboundAt: () => Date.now() - 60_000, pingIntervalMs: 45_000 },
+    openStream: mkStream,
+  };
+  bridge._instrument(dead);
+  const s1 = dead.openStream({ host: "a.example.com", port: 443 });
+  s1.write(new Uint8Array([1]));
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(dead._hollowSuspect, true, "suspect after first-byte timeout + missed pong");
+
+  const alive = {
+    _hollowBirth: { slot: 1, ip: null, bornAt: Date.now() },
+    transport: { lastInboundAt: () => Date.now() - 60_000, pingIntervalMs: 45_000 },
+    openStream: mkStream,
+  };
+  bridge._instrument(alive);
+  const s2 = alive.openStream({ host: "b.example.com", port: 443 });
+  let got = null;
+  s2.onData = (c) => { got = c; };
+  s2.write(new Uint8Array([1]));
+  s2.onData(new Uint8Array([2])); // first byte arrives in time
+  await new Promise((r) => setTimeout(r, 90));
+  assert.ok(!alive._hollowSuspect, "data arrival disarms");
+  assert.deepEqual([...got], [2]);
+  await bridge.disconnect();
+});
+
+// NP-1210-09: wake reprobe probes slots, rebuilds failures.
+test("reprobeAll: healthy pass, 1 fail rebuilds that slot, events ringed", async () => {
+  const bridge = new CoreBridge({
+    workerUrl: "wss://hollow.example.workers.dev/",
+    psk: PSK, poolSize: 2, reprobeTimeoutMs: 60,
+    makeTransport: async () => { throw new Error("nope"); },
+  });
+  bridge._want = true;
+  const mkClient = (ok) => ({
+    state: "open", streams: new Map(), opensSent: 0, closed: false,
+    openStream: () => ({
+      opened: ok ? Promise.resolve() : new Promise(() => {}),
+      reset() {},
+    }),
+    close() { this.closed = true; this.state = "dead"; },
+  });
+  const a = mkClient(true), b = mkClient(true);
+  bridge.sessions.adopt(a); bridge.sessions.adopt(b);
+  let r = await bridge.reprobeAll("resume");
+  assert.deepEqual([r.probed, r.failed], [2, 0]);
+  assert.equal(a.closed || b.closed, false);
+
+  b.openStream = () => ({ opened: new Promise(() => {}), reset() {} });
+  r = await bridge.reprobeAll("resume");
+  assert.deepEqual([r.probed, r.failed], [2, 1]);
+  assert.equal(b.closed, true, "failed slot rebuilt");
+  assert.equal(a.closed, false, "healthy slot untouched");
+  const text = bridge.diagText({ client: "0.3.10" }, { full: true });
+  assert.ok(text.includes("wake reprobe (resume)"), text.slice(0, 400));
+  await bridge.disconnect();
+});

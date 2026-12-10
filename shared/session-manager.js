@@ -328,7 +328,19 @@ export class SessionManager {
       if (c && c.state === "open") healthy.push(c);
     }
     if (!healthy.length) return null;
-    let pool = healthy.filter((c) => c !== exclude);
+    // NP-1210-09 suspect-unscheduling: a carrier that missed a pong
+    // AND timed out a stream's first byte is skipped for NEW streams
+    // (not declared dead, connection untouched) until any inbound
+    // frame proves it alive again. If every carrier is suspect,
+    // placement proceeds as before (never worse than no suspect).
+    for (const c of healthy) {
+      if (c._hollowSuspect && c.transport && c.transport.lastInboundAt && c.transport.pingIntervalMs
+          && Date.now() - c.transport.lastInboundAt() <= c.transport.pingIntervalMs) {
+        c._hollowSuspect = false;
+      }
+    }
+    let pool = healthy.filter((c) => c !== exclude && !c._hollowSuspect);
+    if (!pool.length) pool = healthy.filter((c) => c !== exclude);
     if (!pool.length) pool = healthy;
     let min = Infinity;
     for (const c of pool) min = Math.min(min, c.streams.size);
@@ -340,6 +352,14 @@ export class SessionManager {
 
   // A representative live session (the least loaded), or null.
   current() { return this.pick(); }
+
+  // Current client of a slot (or null) — reprobe surface (NP-1210-09).
+  slotClient(index) {
+    const slot = this._slots[index];
+    if (!slot) return null;
+    const c = slot.lineage.current();
+    return c && c.state === "open" ? c : null;
+  }
 
   healthyCount() {
     let n = 0;

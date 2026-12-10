@@ -5,6 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import hollowcore.Hollowcore
@@ -44,6 +48,45 @@ import hollowcore.Protector
 class HollowVpnService : VpnService() {
 
     private var sessionRunning = false
+    // NP-1210-09: underlying-network change reprobe.
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastReprobeAt = 0L
+
+    private fun registerNetCallback() {
+        if (netCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) = maybeReprobe("net-lost")
+            override fun onAvailable(network: Network) = maybeReprobe("net-available")
+        }
+        // NOT_VPN: watch the UNDERLYING network, not our own tunnel.
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        try {
+            cm.registerNetworkCallback(req, cb)
+            netCallback = cb
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterNetCallback() {
+        val cb = netCallback ?: return
+        netCallback = null
+        try {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun maybeReprobe(reason: String) {
+        if (!sessionRunning) return
+        val now = System.currentTimeMillis()
+        if (now - lastReprobeAt < 5000) return // debounce flaps
+        lastReprobeAt = now
+        try { Hollowcore.reprobe(reason) } catch (_: Exception) {}
+    }
     private var notifThread: Thread? = null
     private var lastUp = -1L
     private var lastDown = -1L
@@ -199,6 +242,7 @@ class HollowVpnService : VpnService() {
             // tunnel it may be (re)deploying.
             try { Hollowcore.wizardSetProtector(ProtectorBridge()) } catch (_: Exception) {}
             sessionRunning = true
+            registerNetCallback()
             startNotifTicker()
             true
         } catch (e: Exception) {
@@ -207,6 +251,7 @@ class HollowVpnService : VpnService() {
     }
 
     private fun stopSession() {
+        unregisterNetCallback()
         try { Hollowcore.wizardClearProtector() } catch (_: Exception) {}
         stopNotifTicker()
         if (sessionRunning) {

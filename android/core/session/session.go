@@ -96,6 +96,9 @@ type lineage struct {
 	drains   map[*core.HollowClient]struct{}
 	carriers int           // carriers established over this lineage's life
 	lastRTT  time.Duration // handshake RTT of the current carrier
+	ewmaRTT  time.Duration // EWMA of handshake RTT (suspect threshold)
+	transport *wsTransport // current carrier transport (liveness)
+	suspect  atomic.Bool   // NP-1210-09: unscheduled for new streams
 	fatal    bool          // auth-fatal: never redial again
 }
 
@@ -202,8 +205,15 @@ func (l *lineage) rotate(ctx context.Context, drainOld bool) error {
 	l.mu.Lock()
 	old := l.client
 	l.client = client
+	l.transport = tport
+	l.suspect.Store(false)
 	l.carriers++
 	l.lastRTT = time.Since(dialStart)
+	if l.ewmaRTT == 0 {
+		l.ewmaRTT = l.lastRTT
+	} else {
+		l.ewmaRTT = (3*l.ewmaRTT + l.lastRTT) / 4
+	}
 	l.mu.Unlock()
 	l.pool.noteRotation(l.lastRTT)
 	l.pool.diagEstablished(l.idx, pin)
@@ -437,6 +447,7 @@ type Session struct {
 	tunFD    int           // owned once Start succeeds; closed by Stop
 	counters *byteCounters // wire traffic (display only), shared by all lineages
 	rr       atomic.Uint64 // round-robin cursor for placement ties
+	reprobing atomic.Bool  // NP-1210-09 wake reprobe in flight
 
 	rotateEvery time.Duration // timed rotation interval (0 = 15 min)
 
@@ -583,14 +594,22 @@ func (s *Session) pick(exclude *lineage) *lineage {
 	start := int(s.rr.Add(1))
 	var best *lineage
 	var bestLoad int64
-	for i := 0; i < len(lines); i++ {
-		l := lines[(start+i)%len(lines)]
-		if l == exclude || !l.healthy() {
-			continue
-		}
-		load := l.activeStreams()
-		if best == nil || load < bestLoad {
-			best, bestLoad = l, load
+	// NP-1210-09: suspect carriers are skipped for new streams;
+	// if every healthy carrier is suspect, placement proceeds as
+	// before (second pass) — never worse than no suspect logic.
+	for pass := 0; pass < 2 && best == nil; pass++ {
+		for i := 0; i < len(lines); i++ {
+			l := lines[(start+i)%len(lines)]
+			if l == exclude || !l.healthy() {
+				continue
+			}
+			if pass == 0 && l.suspectNow() {
+				continue
+			}
+			load := l.activeStreams()
+			if best == nil || load < bestLoad {
+				best, bestLoad = l, load
+			}
 		}
 	}
 	if best == nil && exclude != nil && exclude.healthy() {
@@ -624,6 +643,7 @@ type StateSnapshot struct {
 	PhoenixSaved   int64
 	// NP-1210-07 banner inputs (design §6).
 	DiagRecentFlowFail bool
+	Reprobing          bool
 	DiagReprobed       bool
 }
 
@@ -645,6 +665,7 @@ func (s *Session) State() StateSnapshot {
 	snap.State, snap.Detail, snap.SinceMs, snap.StreamsOK = s.state, s.detail, s.sinceMs, s.streamsOK
 	snap.PhoenixReopens, snap.PhoenixSaved = s.phxReopens.Load(), s.phxSaved.Load()
 	snap.DiagRecentFlowFail, snap.DiagReprobed = s.DiagBannerInputs()
+	snap.Reprobing = s.reprobing.Load()
 	snap.CarrierRTTMs = s.lastRTT.Milliseconds()
 	snap.SlotEdges = make([]string, len(lines))
 	for i := range lines {
@@ -757,7 +778,8 @@ func (s *Session) dialFlow(ip net.IP, port uint16) (net.Conn, error) {
 			s.streamsOK++
 			s.mu.Unlock()
 			s.diagFlowOK(ip)
-			return conn, nil
+			return &firstByteConn{Conn: conn, lin: lin,
+				threshold: lin.firstByteThreshold(), done: make(chan struct{})}, nil
 		}
 		var rej *core.OpenRejectError
 		if !migrated && errors.As(err, &rej) && rej.Code == core.ErrOutboundFailed &&

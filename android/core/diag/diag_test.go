@@ -37,7 +37,7 @@ func fixture() Data {
 			{Ms: at(14, 31, 6), Host: "api.example.org", Stage: "FIRST_FLIGHT", Err: "WS_CLOSE_1006", DurMs: i64(3120), Slot: ip(1), Phoenix: 2, Giveup: true},
 			{Ms: at(14, 29, 30), Host: "cdn.example.net", Stage: "DNS", Err: "UPSTREAM_TIMEOUT", DurMs: i64(5004), Phoenix: 0},
 		},
-		Phoenix: Phoenix{Try: 17, Saved: 11, Giveup: 6, BufDrop: 0, LastSavedAgeSec: i64(180)},
+		Phoenix: Phoenix{Try: 17, Saved: 11, Giveup: 6, BufDrop: i64(0), LastSavedAgeSec: i64(180)},
 		DNS: &DNS{Q: 312, Ok: 298, Fail: 14, Timeout: 5, CacheHit: 96, Inflight5s: 0,
 			Upstreams: []Upstream{
 				{Addr: "1.1.1.1", Ok: 180, Fail: 3, LastFailAgeSec: i64(360), LastFailReason: "TIMEOUT"},
@@ -54,7 +54,7 @@ func fixture() Data {
 
 func TestGoldenFixture(t *testing.T) {
 	out := Format(fixture(), false)
-	for _, want := range []string{"HOLLOW-DIAG/1 summary", "carriers=2/4", "C1 e1 BACKOFF", "heal: degrade@14:31:03"} {
+	for _, want := range []string{"HOLLOW-DIAG/1 summary", "carriers=2/4", "C1 e1 BACKOFF", "heal: degrade@14:31:03", "giveup=~6 buf_drop=0"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
@@ -70,7 +70,7 @@ func TestSanitizeNoLeak(t *testing.T) {
 	fake := strings.Repeat("a", 64)
 	d.FlowFails[0].Err = "dial failed psk=" + fake + " token=sekret123 https://www.example.com/private/path?key=abc123"
 	d.FlowFails[0].Host = "https://user:pass@www.example.com:8443/private/path?x=1"
-	d.Events[0].Text = "carrier dead key=" + fake
+	d.Events[0].Text = "carrier dead key=" + fake + " 0x" + fake
 	out := Format(d, false)
 	for _, bad := range []string{fake, "sekret123", "/private/path", "user:pass"} {
 		if strings.Contains(out, bad) {

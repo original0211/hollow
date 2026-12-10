@@ -114,6 +114,14 @@ func (s *Session) diagEstablished(slot int, pin string) {
 	s.diagObserve()
 }
 
+// diagEvent appends a free-text event to the diag ring.
+func (s *Session) diagEvent(text string) {
+	d := s.diagSt()
+	d.mu.Lock()
+	d.events.Push(diag.Event{Ms: time.Now().UnixMilli(), Text: text})
+	d.mu.Unlock()
+}
+
 func (s *Session) diagReprobe() {
 	d := s.diagSt()
 	now := time.Now().UnixMilli()

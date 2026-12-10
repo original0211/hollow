@@ -77,7 +77,7 @@ async function serve(argv) {
   // reconnect/backoff policy for the first session of a lineage.
   const sessions = new SessionManager({
     establish: async () => {
-      const pingMs = 75000 + Math.floor(Math.random() * 75000); // §2-5: 75–150s randomized
+      const pingMs = 45000 + Math.floor(Math.random() * 30000); // §2-5: 45-75s randomized (NP-1210-09)
       // NP-1118-66 (S1): one shared 20 s establishment deadline
       // (cli/src/establish.js) — a blackholed entry can no longer
       // park the supervisor inside its first attempt forever.

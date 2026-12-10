@@ -51,6 +51,7 @@ test("diag golden fixture (summary)", () => {
   assert.ok(out.includes("carriers=2/4"));
   assert.ok(out.includes("C1 e1 BACKOFF"));
   assert.ok(out.includes("heal: degrade@14:31:03"));
+  assert.ok(out.includes("giveup=~6 buf_drop=0"));
   assert.ok(out.length <= 2000, `summary ${out.length} chars`);
 });
 
@@ -59,7 +60,7 @@ test("diag sanitize: fake PSK/token/hex/path never appear", () => {
   const d = structuredClone(FIXTURE);
   d.flowFails[0].err = `dial failed psk=${fakePsk} token=sekret123 https://www.example.com/private/path?key=abc123`;
   d.flowFails[0].host = "https://user:pass@www.example.com:8443/private/path?x=1";
-  d.events[0].text = `carrier dead key=${fakePsk}`;
+  d.events[0].text = `carrier dead key=${fakePsk} 0x${fakePsk}`;
   const out = formatDiag(d);
   assert.ok(!out.includes(fakePsk), "psk leaked");
   assert.ok(!out.includes("sekret123"), "token leaked");
