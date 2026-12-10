@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- NP-1210-01 design tokens v3.0.0 (S3 product surface), dark set.
      Values copied 1:1 from ~/workspace/design-tokens/tokens.css (the
-     single source). "surface" is the tokens.css role named --white.
+     single source). "surface" is the tokens.css white role.
      Re-verify against tokens.css by 2026-12-24 (hard-intercept switch
      date) before renewing this copy. Brand accent is never an error
      colour: errors ride danger. -->
