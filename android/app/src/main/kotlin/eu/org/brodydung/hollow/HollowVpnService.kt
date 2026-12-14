@@ -47,7 +47,12 @@ import hollowcore.Protector
  */
 class HollowVpnService : VpnService() {
 
-    private var sessionRunning = false
+    @Volatile private var sessionRunning = false
+    // NP-1214-16: Go session start (bootstrap + carrier
+    // establishment) blocks for seconds on a slow path; it must
+    // never run on the main thread (ANR at ~18s connected).
+    @Volatile private var sessionStarting = false
+    @Volatile private var stopRequested = false
     // NP-1210-09: underlying-network change reprobe.
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var lastReprobeAt = 0L
@@ -203,7 +208,8 @@ class HollowVpnService : VpnService() {
      * or the Go session refuses to start.
      */
     private fun startSession(): Boolean {
-        if (sessionRunning) return true
+        if (sessionRunning || sessionStarting) return true
+        stopRequested = false
         val cfg = readConfig() ?: return false
         promoteToForeground()
         val pfd = try {
@@ -234,23 +240,33 @@ class HollowVpnService : VpnService() {
         // the fd on Stop); our own handle closes right after.
         val fd = pfd.detachFd()
         pfd.close()
-        return try {
-            Hollowcore.startVPN(cfg, fd.toLong(), ProtectorBridge())
-            // NP-1118-62: while the service runs, the deployment
-            // wizard's direct dialer protects its sockets through
-            // the same bridge — wizard traffic never enters the
-            // tunnel it may be (re)deploying.
-            try { Hollowcore.wizardSetProtector(ProtectorBridge()) } catch (_: Exception) {}
-            sessionRunning = true
-            registerNetCallback()
-            startNotifTicker()
-            true
-        } catch (e: Exception) {
-            false
-        }
+        sessionStarting = true
+        Thread {
+            try {
+                Hollowcore.startVPN(cfg, fd.toLong(), ProtectorBridge())
+                // NP-1118-62: wizard direct dialer protects through
+                // the same bridge — never enters its own tunnel.
+                try { Hollowcore.wizardSetProtector(ProtectorBridge()) } catch (_: Exception) {}
+                sessionRunning = true
+                sessionStarting = false
+                if (stopRequested) {
+                    stopSession()
+                } else {
+                    registerNetCallback()
+                    startNotifTicker()
+                }
+            } catch (e: Exception) {
+                sessionStarting = false
+                android.util.Log.e("HollowVpnService", "session start failed: ${e.message}")
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }.start()
+        return true
     }
 
     private fun stopSession() {
+        stopRequested = true
         unregisterNetCallback()
         try { Hollowcore.wizardClearProtector() } catch (_: Exception) {}
         stopNotifTicker()

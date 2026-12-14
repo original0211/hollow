@@ -780,18 +780,31 @@ func Start(cfg Config, tunFD int, protector Protector) (*Session, error) {
 	for _, l := range lines {
 		go l.watchdog()
 	}
+	// NP-1214-16: establish carriers concurrently — sequential
+	// establishment multiplied slow-path latency by pool size.
+	type estResult struct {
+		l   *lineage
+		err error
+	}
+	results := make(chan estResult, len(lines))
+	for _, l := range lines {
+		go func(l *lineage) {
+			results <- estResult{l, l.rotateCarrier(context.Background())}
+		}(l)
+	}
 	established := 0
 	var firstErr error
-	for _, l := range lines {
-		if err := l.rotateCarrier(context.Background()); err != nil {
+	for range lines {
+		r := <-results
+		if r.err != nil {
 			if firstErr == nil {
-				firstErr = err
+				firstErr = r.err
 			}
-			if isAuthFatal(err) {
+			if isAuthFatal(r.err) {
 				s.Stop()
-				return nil, err
+				return nil, r.err
 			}
-			l.signalDeath() // the watchdog keeps retrying this lineage
+			r.l.signalDeath() // the watchdog keeps retrying this lineage
 			continue
 		}
 		established++
