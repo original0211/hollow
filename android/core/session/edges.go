@@ -245,6 +245,15 @@ func (s *Session) refreshEdges() {
 	s.diagReprobe()
 	s.refreshBootstrap(ctx)
 	list := s.fetchEdgesList(ctx)
+	{
+		y := len(list) - len(builtinEdges)
+		if y < 0 {
+			y = 0
+		}
+		s.mu.Lock()
+		s.poolYield = &y
+		s.mu.Unlock()
+	}
 	// NP-1214-20: merge the preferred pool (fail-open) and coarse-
 	// screen by TCP RTT before the handshake-median stage.
 	if pool := s.fetchPreferredPool(ctx); len(pool) > 0 {
@@ -458,7 +467,17 @@ func (s *Session) rebuildOffRanked(ranked []EdgeCandidate) {
 	for _, c := range ranked {
 		rttOf[c.IP] = c.RTTMs
 	}
+	// NP-1214-27: stagger — at most size-1 slots rebuild per round
+	// (one carrier always stays in service), spaced 2 s apart.
+	budget := len(lineages) - 1
+	if budget < 1 {
+		budget = 1
+	}
+	rebuilt := 0
 	for _, l := range lineages {
+		if rebuilt >= budget {
+			break
+		}
 		if l == nil || l.currentClient() == nil {
 			continue
 		}
@@ -466,7 +485,16 @@ func (s *Session) rebuildOffRanked(ranked []EdgeCandidate) {
 		pinRTT, rankedPin := rttOf[pin]
 		material := (pin != "" && !rankedPin) || (rankedPin && ranked[0].RTTMs*2 < pinRTT)
 		if !top[pin] && material {
-			l.signalRotate()
+			delay := time.Duration(rebuilt) * 2 * time.Second
+			rebuilt++
+			if delay == 0 {
+				l.signalRotate()
+			} else {
+				go func(l *lineage, d time.Duration) {
+					time.Sleep(d)
+					l.signalRotate()
+				}(l, delay)
+			}
 		}
 	}
 }

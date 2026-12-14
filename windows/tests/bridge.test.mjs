@@ -1010,3 +1010,28 @@ test("NP-1118-59 exhausted: unrecoverable churn surfaces the self-heal state ins
     await bridge.disconnect();
   }
 });
+
+test("NP-1214-27 stagger: re-rank rebuilds at most size-1 carriers, one stays in service", async () => {
+  const NEWCANDS = [
+    { ip: "10.0.1.1", rttMs: 5 }, { ip: "10.0.1.2", rttMs: 6 },
+    { ip: "10.0.1.3", rttMs: 7 }, { ip: "10.0.1.4", rttMs: 8 },
+  ];
+  const { bridge, logs } = mkDispersed({
+    candidates: CANDS,
+    measureEdgesFn: async () => NEWCANDS,
+  });
+  await bridge.connect();
+  await waitFor(() => bridge.sessions.healthyCount() === 4);
+  let minHealthy = 4;
+  const sampler = setInterval(() => {
+    minHealthy = Math.min(minHealthy, bridge.sessions.healthyCount());
+  }, 10);
+  bridge._fireRemeasure();
+  await waitFor(() => logs.some((l) => l.includes("off-ranked carrier")), 5000);
+  const line = logs.find((l) => l.includes("off-ranked carrier"));
+  assert.ok(line.includes("3 off-ranked"), line);
+  await new Promise((r) => setTimeout(r, 300));
+  clearInterval(sampler);
+  assert.ok(minHealthy >= 1, `healthy floor ${minHealthy}`);
+  bridge.disconnect?.();
+});

@@ -391,6 +391,7 @@ func (s *Session) diagSpeed() *diag.Speed {
 		sp.OpenP50Ms, sp.OpenP95Ms = &p50, &p95
 	}
 	s.mu.Lock()
+	sp.PoolYield = s.poolYield
 	if s.lastRTT > 0 {
 		ms := s.lastRTT.Milliseconds()
 		sp.HsRttMs = &ms

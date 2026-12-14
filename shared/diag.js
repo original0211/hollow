@@ -125,7 +125,7 @@ export function formatDiag(d, opts = {}) {
     ? `region: ${sanitize(d.region.token || "-")} report=${d.region.reportStatus ?? "-"} budget_pct=${d.region.budgetPct ?? "-"} fallback=${d.region.fallback ? "YES" : "NO"}`
     : "region: -";
   const speedLine = d.speed
-    ? `speed: hs_rtt_ms=${d.speed.hsRttMs ?? "-"} open_p50_ms=${d.speed.openP50Ms ?? "-"} open_p95_ms=${d.speed.openP95Ms ?? "-"} n=${d.speed.n ?? 0}`
+    ? `speed: hs_rtt_ms=${d.speed.hsRttMs ?? "-"} open_p50_ms=${d.speed.openP50Ms ?? "-"} open_p95_ms=${d.speed.openP95Ms ?? "-"} n=${d.speed.n ?? 0} pool=${d.speed.poolYield ?? "-"}`
     : "speed: -";
   const assemble = () => [...lines, regionLine, speedLine, ...entryLines(), failHead, ...failLines(), phLine, ...dnsLines, ...eventLines(), healLine].join("\n");
   const limit = full ? 9000 : 2000;

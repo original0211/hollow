@@ -491,6 +491,7 @@ type Session struct {
 	bootstrapIPs    []string     // entry hostname's resolved set (NP-1118-11), guarded by mu
 	bootstrapPinned map[int]bool // slots whose current pin came from the bootstrap tier (NP-1118-14)
 	edgeCandidates  []EdgeCandidate
+	poolYield       *int // NP-1214-27
 	edgeFailCounts  map[string]int
 	edgeDisfavored  map[string]bool
 	slotEdges       map[int]string

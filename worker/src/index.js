@@ -2375,7 +2375,9 @@ async function preferredPool() {
     if (m && isCfIp(m[1]) && !seen.has(m[1])) { seen.add(m[1]); ips.push(m[1]); }
     if (ips.length >= 300) break;
   }
-  if (ips.length) poolCache = { at: Date.now(), ips };
+  // NP-1214-27: negative cache — empty yield still stamps the
+  // cache (5 min) so edges requests don't each wait on the fetch.
+  poolCache = { at: Date.now() - (ips.length ? 0 : 3300_000), ips };
   return ips;
 }
 

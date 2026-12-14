@@ -220,6 +220,7 @@ type Speed struct {
 	OpenP50Ms *int64
 	OpenP95Ms *int64
 	N         int
+	PoolYield *int // NP-1214-27 preferred-pool candidate count
 }
 
 type Region struct {
@@ -463,8 +464,8 @@ func Format(d Data, full bool) string {
 			}
 			return fmt.Sprint(*v)
 		}
-		speedLine = fmt.Sprintf("speed: hs_rtt_ms=%s open_p50_ms=%s open_p95_ms=%s n=%d",
-			f(d.Speed.HsRttMs), f(d.Speed.OpenP50Ms), f(d.Speed.OpenP95Ms), d.Speed.N)
+		speedLine = fmt.Sprintf("speed: hs_rtt_ms=%s open_p50_ms=%s open_p95_ms=%s n=%d pool=%s",
+			f(d.Speed.HsRttMs), f(d.Speed.OpenP50Ms), f(d.Speed.OpenP95Ms), d.Speed.N, poolYieldStr(d.Speed.PoolYield))
 	}
 	assemble := func() string {
 		parts := append([]string{}, lines...)
@@ -555,4 +556,11 @@ func BannerDecision(s BannerState, nowMs int64, live, pool int, reprobed, recent
 		s.ShownEpisodeID = s.EpisodeID
 	}
 	return show, s
+}
+
+func poolYieldStr(p *int) string {
+	if p == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%d", *p)
 }

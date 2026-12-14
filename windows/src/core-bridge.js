@@ -757,7 +757,8 @@ export class CoreBridge {
         const rttOf = new Map(list.map((c) => [c.ip, c.rttMs]));
         const best = list[0]?.rttMs;
         let rebuilt = 0;
-        for (let i = 0; i < this.sessions.size; i++) {
+        const rebuildBudget = Math.max(1, this.sessions.size - 1); // NP-1214-27 stagger
+        for (let i = 0; i < this.sessions.size && rebuilt < rebuildBudget; i++) {
           if (!this.sessions.slotHealthy(i)) { this._slotEdge.delete(i); continue; }
           const pin = this._slotEdge.get(i);
           // Material gate: pin absent from ranking (bootstrap) or
@@ -765,7 +766,11 @@ export class CoreBridge {
           const material = (pin && !rttOf.has(pin)) || (typeof best === "number" && typeof rttOf.get(pin) === "number" && best * 2 < rttOf.get(pin));
           if (!top.has(pin) && material) {
             const c = this.sessions.slotClient(i);
-            if (c) { try { c.close(); } catch { /* ignore */ } rebuilt++; }
+            if (c) {
+              const delay = rebuilt * 2000; rebuilt++;
+              if (delay === 0) { try { c.close(); } catch { /* ignore */ } }
+              else setTimeout(() => { try { c.close(); } catch { /* ignore */ } }, delay).unref?.();
+            }
             this._slotEdge.delete(i);
           }
         }
