@@ -250,7 +250,7 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply {
                 text = "入口优选池会直连拉取公开列表（bestcf.pages.dev），对方可见你的 IP；列表仅含 IP 地址，连接仍经加密握手鉴权。"
                 textSize = 12f
-                setTextColor(color(R.color.ink_2))
+                setTextColor(getColor(R.color.ink_2))
             })
             addView(btn("出口大区（区域模式）") {
                 val labels = arrayOf("自动（默认形态）", "北美西部", "北美东部", "欧洲西部",
