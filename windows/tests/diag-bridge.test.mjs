@@ -190,3 +190,41 @@ test("NP-1214-01 strategy B early trigger (shadow) vs A no-op", async () => {
     await bridge.disconnect().catch(() => {});
   }
 });
+
+test("NP-1214-03 strategy B tick recheck after min-interval suppression", async () => {
+  let fires = 0;
+  const bridge = new CoreBridge({
+    workerUrl: "wss://hollow.example.workers.dev/", psk: Buffer.alloc(32, 1),
+    poolSize: 4,
+    edgeCandidates: [1, 2, 3, 4].map((i) => ({ ip: `203.0.113.${i}`, rttMs: 100 })),
+    measureEdgesFn: async () => { fires++; return bridge.edgeCandidates; },
+    selfHealStrategy: "B",
+    edgeRemeasureMinIntervalMs: 120,
+    remeasureTimeoutMs: 200,
+    makeTransport: async () => { throw new Error("no dial"); },
+  });
+  bridge._want = true;
+  const cs = [0, 1, 2, 3].map((i) => {
+    const c = {
+      state: "open", streams: new Map(), opensSent: 0,
+      transport: { lastInboundAt: () => Date.now(), pingIntervalMs: 45000 },
+      openStream: () => ({ id: 1, opened: Promise.resolve(), onData: null, write: () => true, reset() {} }),
+      close() { this.state = "dead"; },
+    };
+    c._hollowBirth = { slot: i, ip: `203.0.113.${i + 1}`, bornAt: Date.now() };
+    bridge._instrument(c);
+    bridge.sessions.adopt(c);
+    return c;
+  });
+  cs[0]._hollowSuspect = true;
+  cs[1]._hollowSuspect = true;
+  bridge._lastRemeasureAt = Date.now(); // inside min interval: event trigger suppressed
+  bridge._maybeStrategyBTrigger();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(fires, 0, "suppressed by min interval");
+  await new Promise((r) => setTimeout(r, 150)); // interval lapses, no new event
+  bridge._remeasureTick();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(fires, 1, "tick recheck fires after suppression lapses");
+  await bridge.disconnect().catch(() => {});
+});

@@ -607,6 +607,13 @@ export class CoreBridge {
       this._remeasuresSinceRecovery = 0; this.edgeSelfHealState = null;
       return;
     }
+    // NP-1214-03 (red-team必改): strategy B recheck on every tick.
+    // The event-driven trigger can be suppressed by the min
+    // interval at the moment the condition first holds; without
+    // a tick recheck, no later event would ever re-examine it
+    // (silent path). Runs before the full-pool early return —
+    // suspect carriers keep the pool nominally full.
+    this._maybeStrategyBTrigger();
     const full = this.sessions.healthyCount() >= this.sessions.size;
     if (full) {
       // Leaky decay: full health drains the bucket one tick at a
