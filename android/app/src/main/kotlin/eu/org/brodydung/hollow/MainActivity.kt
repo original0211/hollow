@@ -51,12 +51,17 @@ class MainActivity : Activity() {
     private lateinit var advancedText: TextView
     private lateinit var autoConnectSwitch: Switch
     private lateinit var autoConnectNote: TextView
-    private lateinit var diagBody: LinearLayout
     private lateinit var log: TextView
     // NP-1210-07 diagnostic export + degrade banner.
     private lateinit var diagBanner: LinearLayout
     private lateinit var diagBannerText: TextView
     private lateinit var diagHideSwitch: Switch
+    // NP-1214-17 four-page navigation (mock parity).
+    private lateinit var homePage: LinearLayout
+    private lateinit var settingsPage: LinearLayout
+    private lateinit var logPage: LinearLayout
+    private lateinit var aboutPage: LinearLayout
+    private val navButtons = mutableListOf<Button>()
     private var bannerEpisodeStartMs = 0L
     private var bannerEpisodeId = 0
     private var bannerShownEpisodeId = 0
@@ -136,14 +141,37 @@ class MainActivity : Activity() {
 
         fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
             text = label
-            // S3 touch target floor: 48dp.
-            minHeight = (48 * resources.displayMetrics.density).toInt()
+            // S3 touch target floor: 48dp. Secondary = outline
+            // (surface + line stroke + ink), never a grey block.
+            val d = resources.displayMetrics.density
+            minHeight = (48 * d).toInt()
+            setTextColor(getColor(R.color.ink))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(getColor(R.color.surface))
+                setStroke((1 * d).toInt(), getColor(R.color.border_strong))
+                cornerRadius = 8 * d
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = (8 * d).toInt()
+            }
             setOnClickListener { onClick() }
         }
         mainButton = btn("连接") { onMainButton() }
-        // Primary action rides the brand accent (never an error state).
-        mainButton.setBackgroundColor(getColor(R.color.accent))
-        mainButton.setTextColor(getColor(R.color.on_accent))
+        // NP-1214-17 core button: 96dp circle, ring = state colour,
+        // the button itself is the on/off switch (mock parity).
+        run {
+            val d = resources.displayMetrics.density
+            mainButton.layoutParams = LinearLayout.LayoutParams((96 * d).toInt(), (96 * d).toInt())
+            mainButton.textSize = 17f
+            mainButton.setTextColor(getColor(R.color.ink))
+            mainButton.background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(getColor(R.color.surface))
+                setStroke((3 * d).toInt(), getColor(R.color.ink_3))
+            }
+        }
         retryButton = btn("一键重试") { retryConnection() }
         retryButton.visibility = View.GONE
 
@@ -280,17 +308,6 @@ class MainActivity : Activity() {
         }
 
         log = TextView(this).apply { textSize = 13f }
-        diagBody = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            addView(btn("复制日志") {
-                getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("hollow log", log.text.toString()))
-                log.append("\n日志已复制到剪贴板")
-            })
-            addView(log)
-        }
-
         // NP-1214-09 mock cards: surface + line stroke + 12dp radius.
         fun card(): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -307,8 +324,74 @@ class MainActivity : Activity() {
                 bottomMargin = (16 * d).toInt()
             }
         }
+        fun navBtn(label: String, page: Int) = Button(this).apply {
+            text = label
+            val d = resources.displayMetrics.density
+            minHeight = (48 * d).toInt()
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showPage(page) }
+        }
+        homePage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(diagBanner)
+            addView(errorCard)
+            addView(card().apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                addView(mainButton)
+                addView(stateView)
+                addView(detailView)
+                addView(retryButton)
+            })
+            addView(card().apply {
+                addView(TextView(this@MainActivity).apply {
+                    text = "承载健康"; textSize = 13f
+                    setTextColor(getColor(R.color.ink_2))
+                })
+                addView(carrierDotsView)
+            })
+            addView(card().apply {
+                addView(readingsView)
+                addView(noticesView)
+            })
+            addView(card().apply {
+                addView(btn("复制诊断") { copyDiagSummary() })
+            })
+            addView(firstRunSection)
+        }
+        settingsPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(settingsSection)
+            addView(ioSection)
+            addView(wizardSection)
+        }
+        logPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(card().apply {
+                addView(btn("复制日志") {
+                    getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("hollow log", log.text.toString()))
+                    log.append("\n日志已复制到剪贴板")
+                })
+                addView(log)
+            })
+        }
+        aboutPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(card().apply {
+                addView(TextView(this@MainActivity).apply {
+                    text = "Hollow\n自研代理协议客户端（Cloudflare 免费版出口）。\n核心版本 ${Hollowcore.version()}"
+                    setTextColor(getColor(R.color.ink))
+                })
+            })
+        }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            val d = resources.displayMetrics.density
+            setPadding((16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt())
             // NP-1214-07 logo A header mark.
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -316,38 +399,27 @@ class MainActivity : Activity() {
                 addView(android.widget.ImageView(this@MainActivity).apply {
                     setImageResource(R.drawable.ic_logo)
                     layoutParams = LinearLayout.LayoutParams(
-                        (28 * resources.displayMetrics.density).toInt(),
-                        (28 * resources.displayMetrics.density).toInt())
+                        (28 * d).toInt(), (28 * d).toInt())
                 })
                 addView(TextView(this@MainActivity).apply {
                     text = " Hollow"; textSize = 20f
                     setTextColor(getColor(R.color.ink))
                 })
             })
-            addView(card().apply {
-                gravity = android.view.Gravity.CENTER_HORIZONTAL
-                addView(stateView)
-                addView(detailView)
-                addView(carrierDotsView)
-                addView(mainButton)
-                addView(retryButton)
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                listOf("首页", "设置", "日志", "关于").forEachIndexed { i, label ->
+                    val b = navBtn(label, i)
+                    navButtons.add(b)
+                    addView(b)
+                }
             })
-            addView(card().apply {
-                addView(readingsView)
-                addView(noticesView)
-            })
-            addView(diagBanner)
-            addView(errorCard)
-            addView(wizardSection)
-            addView(firstRunSection)
-            addView(settingsSection)
-            addView(ioSection)
-            addView(TextView(this@MainActivity).apply { text = "\n— 诊断日志 —"; textSize = 17f })
-            addView(btn("展开 / 收起诊断日志") {
-                diagBody.visibility = if (diagBody.visibility == View.GONE) View.VISIBLE else View.GONE
-            })
-            addView(diagBody)
+            addView(homePage)
+            addView(settingsPage)
+            addView(logPage)
+            addView(aboutPage)
         }
+        showPage(0)
         setContentView(ScrollView(this).apply {
             setBackgroundColor(getColor(R.color.paper))
             addView(layout)
@@ -454,6 +526,16 @@ class MainActivity : Activity() {
     }
 
     // Banner decision mirrors diag.BannerDecision (design §6).
+    private fun showPage(page: Int) {
+        val pages = listOf(homePage, settingsPage, logPage, aboutPage)
+        pages.forEachIndexed { i, p -> p.visibility = if (i == page) View.VISIBLE else View.GONE }
+        navButtons.forEachIndexed { i, b ->
+            b.setTextColor(getColor(if (i == page) R.color.accent else R.color.ink_2))
+            b.typeface = if (i == page) android.graphics.Typeface.DEFAULT_BOLD
+                else android.graphics.Typeface.DEFAULT
+        }
+    }
+
     private fun diagBannerTick(st: JSONObject) {
         val live = st.optInt("liveCarriers")
         val pool = st.optInt("poolSize")
@@ -630,8 +712,22 @@ class MainActivity : Activity() {
         }
         if (wizardTokenDirty) refreshWizardToken()
         firstRunSection.visibility = if (firstRun) View.VISIBLE else View.GONE
-        settingsSection.visibility = if (firstRun) View.GONE else View.VISIBLE
-        ioSection.visibility = if (firstRun) View.GONE else View.VISIBLE
+        // NP-1214-17: settings/io/wizard live on the settings page;
+        // page visibility is nav-controlled, not state-controlled.
+        run {
+            val d = resources.displayMetrics.density
+            val ring = when {
+                state == "connected" -> R.color.success
+                state == "connecting" || st.optBoolean("reprobing") -> R.color.warning
+                state == "error" -> R.color.danger
+                else -> R.color.ink_3
+            }
+            mainButton.background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(getColor(R.color.surface))
+                setStroke((3 * d).toInt(), getColor(ring))
+            }
+        }
         if (!firstRun) renderPairingSummary(st)
     }
 
