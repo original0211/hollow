@@ -273,6 +273,21 @@ class MainActivity : Activity() {
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            // NP-1214-07 logo A header mark.
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                addView(android.widget.ImageView(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_logo)
+                    layoutParams = LinearLayout.LayoutParams(
+                        (28 * resources.displayMetrics.density).toInt(),
+                        (28 * resources.displayMetrics.density).toInt())
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = " Hollow"; textSize = 20f
+                    setTextColor(getColor(R.color.ink))
+                })
+            })
             addView(stateView)
             addView(detailView)
             addView(readingsView)

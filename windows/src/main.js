@@ -5,7 +5,7 @@
 // QR, or an OS-delivered hollow:// link — is staged in memory only and
 // applied solely after the in-app confirmation (red-team correction 4);
 // payloads are never logged.
-import { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, dialog, clipboard, powerMonitor } from "electron";
+import { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, dialog, clipboard, powerMonitor, nativeTheme } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -592,9 +592,16 @@ function diagExportText(full = false) {
   }, { full });
 }
 
+function trayIcon() {
+  // NP-1214-07 logo A: accent light on light taskbar, accent
+  // dark variant on dark (logo-final.md).
+  const name = nativeTheme.shouldUseDarkColors ? "tray-dark.png" : "tray.png";
+  return nativeImage.createFromPath(path.join(here, "..", "assets", name));
+}
+
 function createTray() {
-  const icon = nativeImage.createFromPath(path.join(here, "..", "assets", "tray.png"));
-  tray = new Tray(icon);
+  tray = new Tray(trayIcon());
+  nativeTheme.on("updated", () => { if (tray) tray.setImage(trayIcon()); });
   tray.setToolTip("Hollow — disconnected");
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "连接", click: () => doConnect().catch((e) => log(`connect failed: ${e.message}`)) },

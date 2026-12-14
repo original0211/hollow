@@ -138,3 +138,6 @@ details.drawer pre { margin-top: var(--sp-2); }
   display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
 }
 .diag-banner[hidden] { display: none; }
+
+/* NP-1214-07 logo A header mark */
+.logo-mark { width: 26px; height: 26px; vertical-align: -5px; margin-right: 8px; color: var(--accent); }

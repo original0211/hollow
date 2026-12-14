@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NP-1214-07 logo A final: ring r33 stroke10 + dot r8, viewBox 100. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp" android:height="28dp"
+    android:viewportWidth="100" android:viewportHeight="100">
+    <path android:pathData="M50,17 A33,33 0 1,1 49.9,17"
+        android:strokeColor="#B5322B" android:strokeWidth="10" android:fillColor="#00000000"/> <!-- token-lint: allow expires 2026-12-24 -->
+    <path android:pathData="M50,42 A8,8 0 1,1 49.9,42"
+        android:fillColor="#B5322B"/> <!-- token-lint: allow expires 2026-12-24 -->
+</vector>

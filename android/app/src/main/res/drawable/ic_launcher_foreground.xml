@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive foreground: logo A inside 66dp safe zone of 108 canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M54,32.2 A21.8,21.8 0 1,1 53.9,32.2"
+        android:strokeColor="#B5322B" android:strokeWidth="6.6" android:fillColor="#00000000"/> <!-- token-lint: allow expires 2026-12-24 -->
+    <path android:pathData="M54,48.7 A5.3,5.3 0 1,1 53.9,48.7"
+        android:fillColor="#B5322B"/> <!-- token-lint: allow expires 2026-12-24 -->
+</vector>
