@@ -846,6 +846,7 @@ func (s *Session) dialFlow(ip net.IP, port uint16) (net.Conn, error) {
 		}
 		conn, failedClient, err := lin.dial(ip, port, deadline)
 		if err == nil {
+			s.diagOpenOK(time.Since(flowStart).Milliseconds())
 			s.mu.Lock()
 			s.streamsOK++
 			s.mu.Unlock()

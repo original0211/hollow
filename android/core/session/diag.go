@@ -6,6 +6,7 @@ package session
 
 import (
 	"fmt"
+	"sort"
 	"net"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ type diagState struct {
 	eventSnapAtMs int64
 	eventSnap     *diag.Data
 	lastFlowFail  int64
+	openMs        []int64
 	hostStreak    map[string]int
 	outcomes      []diagOutcome
 	procStartMs   int64
@@ -320,6 +322,7 @@ func (s *Session) DiagData(p DiagPlatform) diag.Data {
 		},
 		Events: events, Heal: heal, HideHosts: p.HideHosts,
 		Region: s.diagRegion(),
+		Speed: s.diagSpeed(),
 	}
 }
 
@@ -370,4 +373,38 @@ func (s *Session) diagRegion() *diag.Region {
 		r.ReportStatus = &st
 	}
 	return r
+}
+
+func (s *Session) diagSpeed() *diag.Speed {
+	d := s.diagSt()
+	d.mu.Lock()
+	a := append([]int64(nil), d.openMs...)
+	d.mu.Unlock()
+	sort.Slice(a, func(i, j int) bool { return a[i] < a[j] })
+	sp := &diag.Speed{N: len(a)}
+	if len(a) > 0 {
+		p50 := a[len(a)/2]
+		p95 := a[int(0.95*float64(len(a)))]
+		if int(0.95*float64(len(a))) >= len(a) {
+			p95 = a[len(a)-1]
+		}
+		sp.OpenP50Ms, sp.OpenP95Ms = &p50, &p95
+	}
+	s.mu.Lock()
+	if s.lastRTT > 0 {
+		ms := s.lastRTT.Milliseconds()
+		sp.HsRttMs = &ms
+	}
+	s.mu.Unlock()
+	return sp
+}
+
+func (s *Session) diagOpenOK(ms int64) {
+	d := s.diagSt()
+	d.mu.Lock()
+	d.openMs = append(d.openMs, ms)
+	if len(d.openMs) > 100 {
+		d.openMs = d.openMs[len(d.openMs)-100:]
+	}
+	d.mu.Unlock()
 }

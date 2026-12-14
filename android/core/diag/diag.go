@@ -212,6 +212,14 @@ type Data struct {
 	Heal            *Heal
 	HideHosts       bool
 	Region          *Region
+	Speed           *Speed
+}
+
+type Speed struct {
+	HsRttMs   *int64
+	OpenP50Ms *int64
+	OpenP95Ms *int64
+	N         int
 }
 
 type Region struct {
@@ -447,9 +455,20 @@ func Format(d Data, full bool) string {
 		regionLine = fmt.Sprintf("region: %s report=%s budget_pct=%d fallback=%s",
 			Sanitize(d.Region.Token), rs, d.Region.BudgetPct, fb)
 	}
+	speedLine := "speed: -"
+	if d.Speed != nil {
+		f := func(v *int64) string {
+			if v == nil {
+				return "-"
+			}
+			return fmt.Sprint(*v)
+		}
+		speedLine = fmt.Sprintf("speed: hs_rtt_ms=%s open_p50_ms=%s open_p95_ms=%s n=%d",
+			f(d.Speed.HsRttMs), f(d.Speed.OpenP50Ms), f(d.Speed.OpenP95Ms), d.Speed.N)
+	}
 	assemble := func() string {
 		parts := append([]string{}, lines...)
-		parts = append(parts, regionLine)
+		parts = append(parts, regionLine, speedLine)
 		parts = append(parts, entryLines()...)
 		parts = append(parts, failHead)
 		parts = append(parts, failLines()...)

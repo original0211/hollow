@@ -513,7 +513,11 @@ export class CoreBridge {
       const s = origOpen(opts);
       gen.opens++;
       const openStartMs = Date.now();
-      s.opened.then(() => { gen.ok++; this._diagHostStreak.delete(opts.host); }, (e) => {
+      s.opened.then(() => {
+        gen.ok++; this._diagHostStreak.delete(opts.host);
+        (this._diagOpenMs ??= []).push(Date.now() - openStartMs);
+        if (this._diagOpenMs.length > 100) this._diagOpenMs.shift();
+      }, (e) => {
         const streak = (this._diagHostStreak.get(opts.host) || 0) + 1;
         this._diagHostStreak.set(opts.host, streak);
         this._diagLastFlowFailMs = Date.now();
@@ -1024,6 +1028,12 @@ export class CoreBridge {
       events: this._diagEvents.list(),
       heal: this._diagHeal ? { ...this._diagHeal, ongoingSec: Math.round((now - this._diagHeal.degradeMs) / 1000) } : null,
       hideHosts: !!platform.hideHosts,
+      speed: (() => {
+        const a = [...(this._diagOpenMs || [])].sort((x, y) => x - y);
+        const pick = (q) => a.length ? a[Math.min(a.length - 1, Math.floor(q * a.length))] : null;
+        const cand = (this.edgeCandidates || []).map((c) => c.rttMs).filter((v) => typeof v === "number");
+        return { hsRttMs: cand.length ? Math.min(...cand) : null, openP50Ms: pick(0.5), openP95Ms: pick(0.95), n: a.length };
+      })(),
       region: this.exitRegion ? {
         token: this.exitRegion,
         reportStatus: this.regionReport ? this.regionReport.status : null,
