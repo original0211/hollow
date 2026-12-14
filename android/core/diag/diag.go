@@ -211,6 +211,14 @@ type Data struct {
 	Events          []Event
 	Heal            *Heal
 	HideHosts       bool
+	Region          *Region
+}
+
+type Region struct {
+	Token        string
+	ReportStatus *int
+	BudgetPct    int
+	Fallback     bool
 }
 
 func orDash(s string) string {
@@ -426,8 +434,22 @@ func Format(d Data, full bool) string {
 		healLine = fmt.Sprintf("heal: degrade@%s reprobe@%s result=%s recovered=%s ongoing=%s",
 			fmtClock(h.DegradeMs), fmtClock(h.ReprobeMs), orDash(h.Result), rec, FmtDur(h.OngoingSec))
 	}
+	regionLine := "region: -"
+	if d.Region != nil {
+		rs := "-"
+		if d.Region.ReportStatus != nil {
+			rs = fmt.Sprint(*d.Region.ReportStatus)
+		}
+		fb := "NO"
+		if d.Region.Fallback {
+			fb = "YES"
+		}
+		regionLine = fmt.Sprintf("region: %s report=%s budget_pct=%d fallback=%s",
+			Sanitize(d.Region.Token), rs, d.Region.BudgetPct, fb)
+	}
 	assemble := func() string {
 		parts := append([]string{}, lines...)
+		parts = append(parts, regionLine)
 		parts = append(parts, entryLines()...)
 		parts = append(parts, failHead)
 		parts = append(parts, failLines()...)

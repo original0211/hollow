@@ -26,7 +26,7 @@ export function backoffDelay(failures, baseMs = 1000, capMs = 60000, rnd = Math.
 }
 
 export class CoreBridge {
-  constructor({ workerUrl, psk, keyId = 1, log = () => {}, makeTransport = null, rotationMs = ROTATION_MS, backoffBaseMs = 1000, backoffCapMs = 60000, edgeIp = null, poolSize = 4, edgeCandidates = null, establishTimeoutMs = 20000, edgeDemoteCooldownMs = 120000, edgeRemeasureAfterMs = 60000, edgeRemeasureMinIntervalMs = 300000, remeasureTickMs = 10000, measureEdgesFn = null, edgeEarlyDeathMs = 120000, remeasureTimeoutMs = 180000, edgeSelfHealExhaustAfter = 3, edgeSelfHealExhaustMs = 600000, suspectFirstByteMs = null, reprobeTimeoutMs = 10000, selfHealStrategy = "B", strategyBWindowMs = 30000 }) {
+  constructor({ workerUrl, psk, keyId = 1, log = () => {}, makeTransport = null, rotationMs = ROTATION_MS, backoffBaseMs = 1000, backoffCapMs = 60000, edgeIp = null, poolSize = 4, edgeCandidates = null, establishTimeoutMs = 20000, edgeDemoteCooldownMs = 120000, edgeRemeasureAfterMs = 60000, edgeRemeasureMinIntervalMs = 300000, remeasureTickMs = 10000, measureEdgesFn = null, edgeEarlyDeathMs = 120000, remeasureTimeoutMs = 180000, edgeSelfHealExhaustAfter = 3, edgeSelfHealExhaustMs = 600000, suspectFirstByteMs = null, reprobeTimeoutMs = 10000, selfHealStrategy = "B", strategyBWindowMs = 30000, exitRegion = null, regionBudgetUsedSec = 0, regionBudgetLimitSec = 104000 }) {
     // NP-1214-01 Piccolo clone B (shadow only, never production
     // default): strategy B triggers re-measure early — >=2 suspect
     // slots OR >=3 flow failures inside the window — instead of
@@ -134,7 +134,7 @@ export class CoreBridge {
     this.makeTransport = makeTransport || (async (dialIp) => {
       const pingMs = 45000 + Math.floor(Math.random() * 30000); // §2-5 randomized keepalive 45-75s (NP-1210-09)
       const remainMs = this._attemptDeadline ? Math.max(1, this._attemptDeadline - Date.now()) : null;
-      const raw = await connectWs(this.workerUrl, { pingIntervalMs: pingMs, edgeIp: dialIp !== undefined ? dialIp : this.effectiveEdgeIp(), userAgent: "HollowClient/0.1", timeoutMs: remainMs });
+      const raw = await connectWs(this.workerUrl, { pingIntervalMs: pingMs, edgeIp: dialIp !== undefined ? dialIp : this.effectiveEdgeIp(), userAgent: "HollowClient/0.1", timeoutMs: remainMs, extraHeaders: this._regionHeaders() });
       return {
         send: (b) => raw.send(b), close: () => raw.close(), closeCarrier: () => raw.close(),
         onMessage: (cb) => raw.onMessage(cb), onClose: (cb) => raw.onClose(cb),
@@ -187,7 +187,7 @@ export class CoreBridge {
       establish: (slot) => this._establishClient(slot),
       log: (m) => this.log(m),
       rotationMs: this.rotationMs,
-      size: poolSize,
+      size: exitRegion ? Math.min(poolSize, 2) : poolSize, // NP-1214-08 B案: region pool 2
       onSwap: (next, old) => {
         this.client = next;
         this._rollDay(); this.stats.carriers++;
@@ -209,6 +209,15 @@ export class CoreBridge {
       },
     });
     this.poolSize = this.sessions.size;
+    // NP-1214-08 region mode (spec §7.7, B案 budget guard):
+    // Duration free tier 13,000 GB-s/day / 0.125 GB = 104,000
+    // carrier-seconds/day. 80% surfaces in snapshot; 100% falls
+    // back to direct explicitly (log + snapshot flag, never silent).
+    this.exitRegion = exitRegion;
+    this.regionBudgetUsedSec = regionBudgetUsedSec;
+    this.regionBudgetLimitSec = regionBudgetLimitSec;
+    this.regionFallback = false;
+    this.regionReport = null;
   }
 
   // NP-1117-27: replace the ranked candidate list (fresh measurement).
@@ -408,7 +417,26 @@ export class CoreBridge {
       const transport = this._countTransport(await this._establishStage(this.makeTransport(dialIp), deadline, "transport"));
       if (!this._want) { try { transport.close(); } catch { /* ignore */ } throw new Error("connect aborted"); }
       client = this._instrument(new HollowClient({ transport, psk: this.psk, keyId: this.keyId }));
+      if (this._regionActive()) {
+        client.onRegionReport = (r) => {
+          this.regionReport = r;
+          if (r.status !== 1) {
+            this.log(`区域要求未满足（报告状态 ${r.status}），断开该承载，不静默使用`);
+            try { client.close(); } catch { /* ignore */ }
+          }
+        };
+      }
       await this._establishStage(client.handshake(), deadline, "handshake", () => { try { client.close(); } catch { /* ignore */ } });
+      if (this._regionActive()) {
+        // Required but no report = unverified (old server): refuse.
+        const c = client;
+        setTimeout(() => {
+          if (!c.regionReport && c.state === "open") {
+            this.log("区域要求未获验证（服务端无报告帧），断开该承载");
+            try { c.close(); } catch { /* ignore */ }
+          }
+        }, 3000).unref?.();
+      }
     } catch (e) {
       const msg = String(e && e.message || e);
       if (pick && msg !== "connect aborted" && !AUTH_FATAL.test(msg)) { this._noteEdgeFailure(pick.ip); this._diagEntryOutcomes.push({ ip: pick.ip, ms: Date.now(), ok: false }); }
@@ -601,7 +629,31 @@ export class CoreBridge {
     }
   }
 
+  _regionActive() { return !!this.exitRegion && !this.regionFallback; }
+  _regionHeaders() {
+    if (!this._regionActive()) return null;
+    return {
+      "X-Hollow-Exit-Region": this.exitRegion,
+      "X-Hollow-Exit-Region-Required": "1",
+    };
+  }
+  _regionBudgetTick() {
+    if (!this._regionActive()) return;
+    this.regionBudgetUsedSec += this.sessions.healthyCount() * (this.remeasureTickMs / 1000);
+    if (this.regionBudgetUsedSec >= this.regionBudgetLimitSec) {
+      this.regionFallback = true;
+      this.log("区域出口日预算已用完（DO Duration 免费档），已明示回落默认形态；明日自动恢复");
+      this._diagEvents.push({ ms: Date.now(), text: "region budget exhausted, explicit fallback to direct" });
+      for (let i = 0; i < this.sessions.size; i++) {
+        const c = this.sessions.slotClient(i);
+        if (c) { try { c.close(); } catch { /* ignore */ } }
+      }
+      this._emit("state", this.snapshot());
+    }
+  }
+
   _remeasureTick() {
+    this._regionBudgetTick();
     if (!this._want || !this.edgeCandidates || !this.measureEdgesFn) {
       this._degradedCreditMs = 0; this._degradedSinceAt = 0; this._fullSinceAt = 0;
       this._remeasuresSinceRecovery = 0; this.edgeSelfHealState = null;
@@ -954,6 +1006,12 @@ export class CoreBridge {
       events: this._diagEvents.list(),
       heal: this._diagHeal ? { ...this._diagHeal, ongoingSec: Math.round((now - this._diagHeal.degradeMs) / 1000) } : null,
       hideHosts: !!platform.hideHosts,
+      region: this.exitRegion ? {
+        token: this.exitRegion,
+        reportStatus: this.regionReport ? this.regionReport.status : null,
+        budgetPct: Math.min(100, Math.round(100 * this.regionBudgetUsedSec / this.regionBudgetLimitSec)),
+        fallback: this.regionFallback,
+      } : null,
     };
   }
 
@@ -1034,6 +1092,14 @@ export class CoreBridge {
       diagRecentFlowFail: Date.now() - this._diagLastFlowFailMs < 60000,
       diagReprobed: !!(this._diagHeal && this._diagHeal.reprobeMs),
       reprobing: this._reprobing,
+      exitRegion: this.exitRegion,
+      regionReport: this.regionReport,
+      regionFallback: this.regionFallback,
+      regionBudget: this.exitRegion ? {
+        usedSec: Math.round(this.regionBudgetUsedSec),
+        limitSec: this.regionBudgetLimitSec,
+        pct: Math.min(100, Math.round(100 * this.regionBudgetUsedSec / this.regionBudgetLimitSec)),
+      } : null,
       stats: { ...this.stats },
     };
   }

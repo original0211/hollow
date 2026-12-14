@@ -127,7 +127,9 @@ export class HollowClient {
     this._hsResolve = null; this._hsReject = null;
     this._th = null; this._keys = null;
     this.onCarrierDead = null;
-    this.onGoAway = null; // NP-1118-66 (S3): fired once when the server sends GOAWAY
+    this.onGoAway = null;
+    this.onRegionReport = null; // §7.7: {status,hint} once per session
+    this.regionReport = null; // NP-1118-66 (S3): fired once when the server sends GOAWAY
     // Serialize message handling (async crypto in handshake steps; wire order
     // must be observed even for back-to-back messages).
     this._chain = Promise.resolve();
@@ -497,6 +499,13 @@ export class HollowClient {
       }
       case FT.PING: {
         this._sendFrame(buildFrame(FT.PONG, f.streamId, f.payload), true);
+        break;
+      }
+      case FT.EXIT_REGION_REPORT: {
+        this.regionReport = { status: f.payload[0], hint: f.payload[1] };
+        if (this.onRegionReport) {
+          try { this.onRegionReport(this.regionReport); } catch { /* host's problem */ }
+        }
         break;
       }
       case FT.GOAWAY: {

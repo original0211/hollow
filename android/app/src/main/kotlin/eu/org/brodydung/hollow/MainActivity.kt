@@ -218,6 +218,24 @@ class MainActivity : Activity() {
                 }
             }
             addView(diagHideSwitch)
+            // NP-1214-08 region picker (大区级、国家不保证；切换需重连)
+            addView(btn("出口大区（区域模式）") {
+                val labels = arrayOf("自动（默认形态）", "北美西部", "北美东部", "欧洲西部",
+                    "欧洲东部", "亚太", "亚太东北", "亚太东南", "大洋洲")
+                val tokens = arrayOf("", "wnam", "enam", "weur", "eeur",
+                    "apac", "apac-ne", "apac-se", "oc")
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("出口大区（大区级、国家不保证，实际落地以实测为准；切换需重连）")
+                    .setItems(labels) { _, which ->
+                        try {
+                            Hollowcore.setExitRegion(tokens[which])
+                            android.widget.Toast.makeText(this@MainActivity, "已保存，断开重连后生效", android.widget.Toast.LENGTH_SHORT).show()
+                        } catch (e: Exception) {
+                            android.widget.Toast.makeText(this@MainActivity, "保存失败：${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .show()
+            })
             addView(btn("复制诊断（摘要）") { copyDiagSummary() })
             addView(btn("分享完整诊断") { shareDiagFull() })
             addView(pairingSummary)
@@ -577,7 +595,12 @@ class MainActivity : Activity() {
                 "下载速率 ${fmtBytes(rateDown)}/s · 上传速率 ${fmtBytes(rateUp)}/s\n" +
                 "承载健康 ${st.optInt("liveCarriers")}/${st.optInt("poolSize")} · 入口 $host · RTT ${st.optLong("carrierRttMs")} ms\n" +
                 "落地（经 /meta 实测）${if (landingForSince == since && landingText.isNotEmpty()) landingText else "—"}\n" +
-                "本次流量 ↓ ${fmtBytes(down)} · ↑ ${fmtBytes(up)} · 已连接 ${fmtDuration(secs)}"
+                "本次流量 ↓ ${fmtBytes(down)} · ↑ ${fmtBytes(up)} · 已连接 ${fmtDuration(secs)}" +
+                (if (st.optString("exitRegion").isNotEmpty())
+                    "\n区域出口 ${st.optString("exitRegion")} · 日预算已用 ${st.optInt("regionBudgetPct")}%" +
+                    (if (st.optBoolean("regionFallback")) "（已用完，回落默认形态，明日恢复）"
+                     else if (st.optInt("regionBudgetPct") >= 80) "（接近上限）" else "")
+                 else "")
         } else {
             readingsView.text = ""
             if (state == "disconnected") {

@@ -95,7 +95,7 @@ function getBridge() {
       return null;
     }
     bridgeError = null;
-    bridge = new CoreBridge({ workerUrl: cfg.workerUrl, psk, keyId: cfg.keyId, log, edgeIp: resolveEdgeIp(), poolSize: cfg.poolSize, edgeCandidates: cfg.edgeMode === "auto" ? rankedEdges(cfg.edgeResults || {}, edgeList()) : null,
+    bridge = new CoreBridge({ workerUrl: cfg.workerUrl, psk, keyId: cfg.keyId, log, edgeIp: resolveEdgeIp(), poolSize: cfg.poolSize, exitRegion: cfg.exitRegion || null, regionBudgetUsedSec: (cfg.regionBudget && cfg.regionBudget.date === new Date().toISOString().slice(0, 10)) ? cfg.regionBudget.usedSec : 0, edgeCandidates: cfg.edgeMode === "auto" ? rankedEdges(cfg.edgeResults || {}, edgeList()) : null,
       // NP-1118-53: degraded-pool auto re-measurement (the bridge
       // only invokes this while a ranked candidate list is active).
       measureEdgesFn: async () => {
@@ -104,6 +104,12 @@ function getBridge() {
         safeSave();
         return rankedEdges(results, edgeList());
       } });
+    setInterval(() => {
+      if (bridge && bridge.exitRegion) {
+        cfg = { ...cfg, regionBudget: { date: new Date().toISOString().slice(0, 10), usedSec: Math.round(bridge.regionBudgetUsedSec) } };
+        safeSave();
+      }
+    }, 60000).unref?.();
     let restoring = false;
     bridge.onEvent((ev) => {
       // RF-06-03: if the bridge lands in its Error terminal state while the
@@ -800,7 +806,7 @@ ipcMain.handle("hollow:getState", () => ({
   netcfgBackup: (() => { try { const r = readNetcfgBackup(configDir()); return { kind: r.kind, problems: r.problems }; } catch { return { kind: "corrupt", problems: ["read failed"] }; } })(),
   ...(bridge ? bridge.snapshot() : { state: bridgeError ? "error" : "disconnected", detail: bridgeError || "", connectedSince: null, socksPort: null, queuedNow: 0, stats: null }),
   logs: logs.slice(-80),
-  settings: { workerUrl: cfg.workerUrl, socksPort: cfg.socksPort, proxyMode: cfg.proxyMode, configDir: configDir(), directHosts: cfg.directHosts || [], edgeMode: cfg.edgeMode || "default", preferredEdgeIp: cfg.preferredEdgeIp || null, metaPath: cfg.metaPath || "", edgesPath: cfg.edgesPath || "", poolSize: cfg.poolSize, pacPort: cfg.pacPort, pacSeg: cfg.pacSeg || "", autoConnect: cfg.autoConnect !== false, diagHideHosts: !!cfg.diagHideHosts, lastConnectedAt: cfg.lastConnectedAt || null },
+  settings: { workerUrl: cfg.workerUrl, socksPort: cfg.socksPort, proxyMode: cfg.proxyMode, configDir: configDir(), directHosts: cfg.directHosts || [], edgeMode: cfg.edgeMode || "default", preferredEdgeIp: cfg.preferredEdgeIp || null, metaPath: cfg.metaPath || "", edgesPath: cfg.edgesPath || "", poolSize: cfg.poolSize, pacPort: cfg.pacPort, pacSeg: cfg.pacSeg || "", autoConnect: cfg.autoConnect !== false, diagHideHosts: !!cfg.diagHideHosts, exitRegion: cfg.exitRegion || "", lastConnectedAt: cfg.lastConnectedAt || null },
   psk: pskStatus(),
   pskFileExists: fs.existsSync(path.join(configDir(), "psk.bin")),
 }));
@@ -866,6 +872,15 @@ ipcMain.handle("hollow:saveSettings", async (_e, s) => {
   if (s.autoConnect !== undefined && typeof s.autoConnect === "boolean" && s.autoConnect !== (cfg.autoConnect !== false)) {
     cfg = { ...cfg, autoConnect: s.autoConnect };
     log(`settings saved: autoConnect=${s.autoConnect}`);
+  }
+  if (s.exitRegion !== undefined) {
+    const v = s.exitRegion === "" ? null : s.exitRegion;
+    if (v !== null && !["wnam","enam","weur","eeur","apac","apac-ne","apac-se","oc"].includes(v)) errors.exitRegion = "invalid region";
+    else if (v !== (cfg.exitRegion || null)) {
+      cfg = { ...cfg, exitRegion: v };
+      log(`settings saved: exitRegion=${v}`);
+      if (bridge && bridge.state === "connected") needsReconnect = true;
+    }
   }
   if (s.diagHideHosts !== undefined && typeof s.diagHideHosts === "boolean" && s.diagHideHosts !== !!cfg.diagHideHosts) {
     cfg = { ...cfg, diagHideHosts: s.diagHideHosts };

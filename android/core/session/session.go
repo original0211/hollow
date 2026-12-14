@@ -41,6 +41,10 @@ type Config struct {
 	BootstrapIPs   []string
 	OnBootstrapIPs func([]string)
 	PoolSize       int `json:"poolSize"` // carriers in the pool; 0 = default, clamped 1-8
+	// NP-1214-08 region mode (spec §7.7): "" = direct (default).
+	ExitRegion          string `json:"exitRegion"`
+	RegionBudgetUsedSec int64  `json:"-"`
+	OnRegionBudget      func(usedSec int64)
 }
 
 // DefaultPoolSize mirrors the JS pool default (NP-1117-23).
@@ -56,6 +60,9 @@ func (c Config) poolSize() int {
 	}
 	if n > 8 {
 		n = 8
+	}
+	if c.ExitRegion != "" && n > 2 {
+		n = 2 // NP-1214-08 B案: region pool 2
 	}
 	return n
 }
@@ -159,7 +166,7 @@ func (l *lineage) rotate(ctx context.Context, drainOld bool) error {
 	}
 	dialStart := time.Now()
 	pin := l.pool.pickSlotEdge(l.idx)
-	tport, err := dialCarrier(ctx, l.pool.cfg.WSURL, l.pool.dialContext(), l.pool.counters, pin)
+	tport, err := dialCarrier(ctx, l.pool.cfg.WSURL, l.pool.dialContext(), l.pool.counters, pin, l.pool.regionToken())
 	if err != nil {
 		l.pool.noteEdgeFailure(pin, err)
 		return fmt.Errorf("session: carrier dial: %w", err)
@@ -169,6 +176,17 @@ func (l *lineage) rotate(ctx context.Context, drainOld bool) error {
 	// NP-1118-66 (S3): a server GOAWAY rotates the lineage the
 	// same way the open budget does.
 	client.OnGoAway = func(byte) { l.signalRotate() }
+	if l.pool.regionActive() {
+		client.OnRegionReport = func(status, hint byte) {
+			l.pool.mu.Lock()
+			l.pool.regionReport = &[2]byte{status, hint}
+			l.pool.mu.Unlock()
+			if status != 1 {
+				l.pool.diagEvent("region requirement unmet, carrier refused")
+				client.Close()
+			}
+		}
+	}
 	tport.attach(client)
 	client.OnCarrierDead = func(reason string) {
 		l.mu.Lock()
@@ -202,6 +220,15 @@ func (l *lineage) rotate(ctx context.Context, drainOld bool) error {
 		return ctx.Err()
 	}
 	l.pool.noteEdgeSuccess(pin)
+	if l.pool.regionActive() {
+		go func() {
+			time.Sleep(3 * time.Second)
+			if client.RegionReport == nil {
+				l.pool.diagEvent("region requirement unverified (no report frame), carrier refused")
+				client.Close()
+			}
+		}()
+	}
 	l.mu.Lock()
 	old := l.client
 	l.client = client
@@ -460,6 +487,9 @@ type Session struct {
 	slotEdges       map[int]string
 	measuring       bool
 	lastMeasure     time.Time
+	regionUsedSec   int64
+	regionFallback  bool
+	regionReport    *[2]byte
 	strategy        string // NP-1214-10 self-heal strategy ("" = B default)
 	flowFailTimes   []time.Time
 
@@ -648,6 +678,11 @@ type StateSnapshot struct {
 	DiagRecentFlowFail bool
 	Reprobing          bool
 	DiagReprobed       bool
+	// NP-1214-08 region mode presentation.
+	ExitRegion      string
+	RegionFallback  bool
+	RegionBudgetPct int
+	RegionReport    *[2]byte
 }
 
 // State reads the presentation snapshot.
@@ -669,6 +704,16 @@ func (s *Session) State() StateSnapshot {
 	snap.PhoenixReopens, snap.PhoenixSaved = s.phxReopens.Load(), s.phxSaved.Load()
 	snap.DiagRecentFlowFail, snap.DiagReprobed = s.DiagBannerInputs()
 	snap.Reprobing = s.reprobing.Load()
+	snap.ExitRegion = s.cfg.ExitRegion
+	snap.RegionFallback = s.regionFallback
+	snap.RegionReport = s.regionReport
+	if s.cfg.ExitRegion != "" {
+		pct := int(100 * s.regionUsedSec / regionBudgetLimitSec)
+		if pct > 100 {
+			pct = 100
+		}
+		snap.RegionBudgetPct = pct
+	}
 	snap.CarrierRTTMs = s.lastRTT.Milliseconds()
 	snap.SlotEdges = make([]string, len(lines))
 	for i := range lines {
@@ -697,6 +742,8 @@ func Start(cfg Config, tunFD int, protector Protector) (*Session, error) {
 		cfg.KeyID = 1
 	}
 	s := &Session{cfg: cfg, protector: protector, stopCh: make(chan struct{}), tunFD: tunFD, state: "connecting", counters: &byteCounters{}}
+	s.regionUsedSec = cfg.RegionBudgetUsedSec
+	go s.regionBudgetLoop()
 	// Bootstrap resolution (NP-1118-11): seed from the persisted
 	// last-known-good set, then refresh it over the protected
 	// dialer — protect()ed sockets bypass the TUN, so this works

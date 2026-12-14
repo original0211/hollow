@@ -46,6 +46,7 @@ const (
 	FTPong         = 0x09
 	FTGoAway       = 0x0a
 	FTOpenQueued   = 0x0b
+	FTExitRegionReport = 0x0c
 )
 
 // Error codes (§8.3).

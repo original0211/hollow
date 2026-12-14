@@ -319,6 +319,7 @@ func (s *Session) DiagData(p DiagPlatform) diag.Data {
 			Fail: int64(stats.DNSServfail), Timeout: int64(stats.DNSServfail),
 		},
 		Events: events, Heal: heal, HideHosts: p.HideHosts,
+		Region: s.diagRegion(),
 	}
 }
 
@@ -350,4 +351,23 @@ func (s *Session) DiagBannerInputs() (recentFlowFail, reprobed bool) {
 	recentFlowFail = time.Now().UnixMilli()-d.lastFlowFail < 60000
 	reprobed = d.heal != nil && d.heal.ReprobeMs != 0
 	return
+}
+
+func (s *Session) diagRegion() *diag.Region {
+	if s.cfg.ExitRegion == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := &diag.Region{Token: s.cfg.ExitRegion, Fallback: s.regionFallback}
+	pct := int(100 * s.regionUsedSec / regionBudgetLimitSec)
+	if pct > 100 {
+		pct = 100
+	}
+	r.BudgetPct = pct
+	if s.regionReport != nil {
+		st := int(s.regionReport[0])
+		r.ReportStatus = &st
+	}
+	return r
 }

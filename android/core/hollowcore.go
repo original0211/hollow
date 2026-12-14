@@ -7,6 +7,8 @@ package hollowcore
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 	"encoding/hex"
@@ -46,6 +48,7 @@ type configJSON struct {
 	HostBase  string `json:"hostBase"`
 	PoolSize  int    `json:"poolSize"`
 	EdgesPath string `json:"edgesPath"`
+	ExitRegion string `json:"exitRegion"`
 }
 
 var (
@@ -67,6 +70,29 @@ var (
 // catch-up runs.)
 type Protector interface {
 	Protect(fd int) bool
+}
+
+// NP-1214-08 region budget persistence (daily carrier-seconds).
+func regionBudgetPath() string { return filepath.Join(pairingDir, "region-budget.json") }
+func loadRegionBudget() int64 {
+	raw, err := os.ReadFile(regionBudgetPath())
+	if err != nil {
+		return 0
+	}
+	var b struct {
+		Date    string `json:"date"`
+		UsedSec int64  `json:"usedSec"`
+	}
+	if json.Unmarshal(raw, &b) != nil || b.Date != time.Now().UTC().Format("2006-01-02") {
+		return 0
+	}
+	return b.UsedSec
+}
+func saveRegionBudget(usedSec int64) {
+	raw, _ := json.Marshal(map[string]any{
+		"date": time.Now().UTC().Format("2006-01-02"), "usedSec": usedSec,
+	})
+	_ = os.WriteFile(regionBudgetPath(), raw, 0o600)
 }
 
 func StartVPN(cfgJSONText string, tunFD int, protector Protector) error {
@@ -91,6 +117,9 @@ func StartVPN(cfgJSONText string, tunFD int, protector Protector) error {
 		HostBase:       cj.HostBase,
 		PoolSize:       cj.PoolSize,
 		EdgesPath:      cj.EdgesPath,
+		ExitRegion:          cj.ExitRegion,
+		RegionBudgetUsedSec: loadRegionBudget(),
+		OnRegionBudget:      saveRegionBudget,
 		BootstrapIPs:   pairing.LoadBootstrapIPs(pairingDir),
 		OnBootstrapIPs: func(ips []string) { _ = pairing.SaveBootstrapIPs(pairingDir, ips) },
 	}, tunFD, protector)
@@ -291,6 +320,9 @@ func VPNStateJSON() string {
 		DiagRecentFlowFail bool                `json:"diagRecentFlowFail"`
 		DiagReprobed       bool                `json:"diagReprobed"`
 		Reprobing          bool                `json:"reprobing"`
-	}{snap.State, snap.Detail, snap.SinceMs, snap.Carriers, snap.StreamsOK, stats, configured, wsURL, keyID, snap.TrafficUp, snap.TrafficDown, snap.CarrierRTTMs, snap.LiveCarriers, snap.PoolSize, snap.SlotEdges, snap.EdgeCandidates, snap.PhoenixReopens, snap.PhoenixSaved, snap.DiagRecentFlowFail, snap.DiagReprobed, snap.Reprobing})
+		ExitRegion         string              `json:"exitRegion"`
+		RegionFallback     bool                `json:"regionFallback"`
+		RegionBudgetPct    int                 `json:"regionBudgetPct"`
+	}{snap.State, snap.Detail, snap.SinceMs, snap.Carriers, snap.StreamsOK, stats, configured, wsURL, keyID, snap.TrafficUp, snap.TrafficDown, snap.CarrierRTTMs, snap.LiveCarriers, snap.PoolSize, snap.SlotEdges, snap.EdgeCandidates, snap.PhoenixReopens, snap.PhoenixSaved, snap.DiagRecentFlowFail, snap.DiagReprobed, snap.Reprobing, snap.ExitRegion, snap.RegionFallback, snap.RegionBudgetPct})
 	return string(out)
 }

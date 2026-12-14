@@ -127,6 +127,12 @@ function render() {
   $("socks-addr").textContent = snapshot.socksPort ? `127.0.0.1:${snapshot.socksPort}` : "—";
   const t = snapshot.traffic || { up: 0, down: 0 };
   $("traffic-total").textContent = `↓ ${fmtBytes(t.down)} · ↑ ${fmtBytes(t.up)}`;
+  const rb = snapshot.regionBudget;
+  $("region-budget").textContent = snapshot.exitRegion
+    ? (snapshot.regionFallback
+      ? "区域出口日预算已用完，已回落默认形态（明日恢复）"
+      : `区域出口 ${snapshot.exitRegion} · 日预算已用 ${rb ? rb.pct : 0}%${rb && rb.pct >= 80 ? "（接近上限，用完将明示回落）" : ""}`)
+    : "";
   $("day-stats").textContent = snapshot.stats ? `今日 载体 ${snapshot.stats.carriers} · 流 ${snapshot.stats.streams}` : "";
   const tunEl = $("tun-status");
   const tv = snapshot.tun;
@@ -254,6 +260,7 @@ async function refresh() {
     $("pac-seg").textContent = s.settings.pacSeg || "（尚未生成，首次启用 PAC 时生成）";
     $("auto-connect").checked = s.settings.autoConnect !== false;
     $("diag-hide-hosts").checked = !!s.settings.diagHideHosts;
+    $("exit-region").value = s.settings.exitRegion || "";
     const tunMode = s.settings.proxyMode === "tun";
     const defRadio = $("edge-mode-default");
     if (defRadio) defRadio.disabled = tunMode;
@@ -291,6 +298,7 @@ $("pool-size").addEventListener("change", (e) => applySetting("poolSize", Number
 $("pac-port").addEventListener("change", (e) => applySetting("pacPort", Number(e.target.value), e.target));
 $("auto-connect").addEventListener("change", (e) => applySetting("autoConnect", e.target.checked, e.target));
 $("diag-hide-hosts").addEventListener("change", (e) => applySetting("diagHideHosts", e.target.checked, e.target));
+$("exit-region").addEventListener("change", (e) => applySetting("exitRegion", e.target.value, e.target));
 
 // ---- NP-1210-07 diagnostic export + degrade banner -----------------------
 // Banner decision mirrors shared/diag.js bannerDecision (design §6):

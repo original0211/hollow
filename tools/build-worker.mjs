@@ -26,6 +26,8 @@ function transform(src) {
   src = src.replace(/export\s*\{[^}]*\};?/g, "");
   // un-prefix inline exports (but keep `export default` intact)
   src = src.replace(/^export\s+(?=(const|let|var|function|async|class)\b)/gm, "");
+  // NP-1214-08: the DO class must stay exported for the runtime.
+  src = src.replace(/^class HollowDO\b/m, "export class HollowDO");
   return src;
 }
 

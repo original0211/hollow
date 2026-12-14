@@ -44,6 +44,7 @@ type storedConfig struct {
 	MetaPath  string `json:"metaPath,omitempty"`
 	EdgesPath string `json:"edgesPath,omitempty"`
 	PSKEnc    string `json:"pskEnc,omitempty"`
+	ExitRegion string `json:"exitRegion,omitempty"` // NP-1214-08
 }
 
 var pairingMu sync.Mutex
@@ -275,14 +276,45 @@ func StoredRuntimeConfigJSON() (string, error) {
 		scheme = "http"
 	}
 	out, err := json.Marshal(struct {
-		WSURL    string `json:"wsUrl"`
-		PSKHex   string `json:"pskHex"`
-		KeyID    int    `json:"keyId"`
-		MetaPath string `json:"metaPath"`
-		HostBase string `json:"hostBase"`
-	}{sc.WSURL, hex.EncodeToString(psk), sc.KeyID, sc.MetaPath, scheme + "://" + u.Host})
+		WSURL      string `json:"wsUrl"`
+		PSKHex     string `json:"pskHex"`
+		KeyID      int    `json:"keyId"`
+		MetaPath   string `json:"metaPath"`
+		HostBase   string `json:"hostBase"`
+		ExitRegion string `json:"exitRegion,omitempty"`
+	}{sc.WSURL, hex.EncodeToString(psk), sc.KeyID, sc.MetaPath, scheme + "://" + u.Host, sc.ExitRegion})
 	if err != nil {
 		return "", err
 	}
 	return string(out), nil
+}
+
+// SetExitRegion persists the NP-1214-08 region choice ("" = direct).
+// Takes effect on next session start (switching requires reconnect).
+func SetExitRegion(token string) error {
+	switch token {
+	case "", "wnam", "enam", "weur", "eeur", "apac", "apac-ne", "apac-se", "oc":
+	default:
+		return errors.New("invalid region")
+	}
+	pairingMu.Lock()
+	defer pairingMu.Unlock()
+	sc, err := readStored()
+	if err != nil {
+		return err
+	}
+	if sc == nil {
+		sc = &storedConfig{}
+	}
+	sc.ExitRegion = token
+	return writeStored(sc)
+}
+
+// ExitRegion returns the persisted region choice ("" = direct).
+func ExitRegion() string {
+	sc, err := readStored()
+	if err != nil || sc == nil {
+		return ""
+	}
+	return sc.ExitRegion
 }

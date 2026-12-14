@@ -63,6 +63,30 @@ export default {
         headers: { "content-type": "text/html; charset=utf-8" },
       });
     }
+    // §7.7 region mode: valid token + DO binding -> session
+    // terminates inside a DO created with the location hint.
+    // Required without DO capability -> refuse (never silently
+    // direct). No/invalid header -> direct, byte-identical.
+    const regionToken = request.headers.get("X-Hollow-Exit-Region");
+    const hint = regionToken ? REGIONS[regionToken] : undefined;
+    if (hint !== undefined) {
+      const required = request.headers.get("X-Hollow-Exit-Region-Required") === "1";
+      if (env.HOLLOW_DO) {
+        const stub = env.HOLLOW_DO.get(env.HOLLOW_DO.newUniqueId(), { locationHint: regionToken });
+        return stub.fetch(request);
+      }
+      if (required) {
+        return new Response(STATIC_PAGE, {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      return terminate(request, env, { status: 0, hint });
+    }
+    return terminate(request, env, null);
+  },
+};
+
+function terminate(request, env, regionReport) {
     const verifiers = new Map();
     if (env.PSK_V_HEX) verifiers.set(1, hexToBytes(env.PSK_V_HEX));
     if (env.PSK_V_HEX_2) verifiers.set(2, hexToBytes(env.PSK_V_HEX_2));
@@ -78,7 +102,22 @@ export default {
       zoneSuffix: host.split(".").slice(1).join("."),
       connectFn: async ({ hostname, port }) => connect({ hostname, port }),
       fetchFn: (url, init) => fetch(url, init),
+      regionReport,
     });
     return new Response(null, { status: 101, webSocket: client });
-  },
-};
+}
+
+// §7.7 DO terminator: session state lives only in instance memory,
+// never DO storage. The hint was applied at creation by the entry
+// Worker; report status 1 (hint adopted) per spec — actual egress
+// country is not knowable server-side and is never reported.
+export class HollowDO {
+  constructor(state, env) {
+    this.env = env;
+  }
+  async fetch(request) {
+    const regionToken = request.headers.get("X-Hollow-Exit-Region");
+    const hint = regionToken ? REGIONS[regionToken] : 0;
+    return terminate(request, this.env, { status: 1, hint });
+  }
+}

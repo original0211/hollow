@@ -42,7 +42,7 @@ export const HANDSHAKE_DEADLINE_MS = 30000;
 export const WRITER_CLOSE_TIMEOUT_MS = 5000;
 
 export class HollowServer {
-  constructor({ transport, verifiers, ownHost, zoneSuffix, connectFn, fetchFn, streamLingerMs = 120000, maxInFlightOpens = 16, queueDepth = 64, streamWindowGrant = STREAM_WINDOW_GRANT, connWindowGrant = CONN_WINDOW_GRANT, openWatchdogMs = OPEN_WATCHDOG_MS, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchRespMax = FETCH_BODY_MAX, handshakeDeadlineMs = HANDSHAKE_DEADLINE_MS, writerCloseTimeoutMs = WRITER_CLOSE_TIMEOUT_MS }) {
+  constructor({ transport, verifiers, ownHost, zoneSuffix, connectFn, fetchFn, streamLingerMs = 120000, maxInFlightOpens = 16, queueDepth = 64, streamWindowGrant = STREAM_WINDOW_GRANT, connWindowGrant = CONN_WINDOW_GRANT, openWatchdogMs = OPEN_WATCHDOG_MS, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchRespMax = FETCH_BODY_MAX, handshakeDeadlineMs = HANDSHAKE_DEADLINE_MS, writerCloseTimeoutMs = WRITER_CLOSE_TIMEOUT_MS, regionReport = null }) {
     // §6.5 v0.2.1 (NP-1117-25): receiver grant targets; passing the
     // INIT values reproduces pre-v0.2.1 behavior exactly (top-up is
     // 0), which is also the per-endpoint rollback switch.
@@ -55,6 +55,7 @@ export class HollowServer {
     this.ownHost = ownHost;
     this.zoneSuffix = zoneSuffix; // e.g. "example.workers.dev"
     this.connectFn = connectFn; this.fetchFn = fetchFn;
+    this.regionReport = regionReport; // §7.7 {status,hint} or null
     this.state = "hello"; // hello | wait-finished | open | dead
     this.streams = new Map();
     this.queue = []; // FIFO of {streamId, open} (§7.5)
@@ -206,6 +207,13 @@ export class HollowServer {
     }
     this.state = "open";
     if (this._hsTimer) { clearTimeout(this._hsTimer); this._hsTimer = null; }
+    // §7.7: first connection frame after Finished, only when the
+    // session carried a valid region header (gating is the entry's
+    // job; regionReport null = never send, v0.1.2 interop).
+    if (this.regionReport) {
+      this._sendFrame(buildFrame(FT.EXIT_REGION_REPORT, 0,
+        new Uint8Array([this.regionReport.status, this.regionReport.hint])), true);
+    }
     // §6.5 v0.2.1: top up the client's connection window from the
     // legacy INIT to our grant target.
     this._topUp(0, this.connWindowGrant - CONN_WINDOW_INIT);

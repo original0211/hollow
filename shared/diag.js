@@ -121,7 +121,10 @@ export function formatDiag(d, opts = {}) {
     const h = d.heal;
     healLine = `heal: degrade@${fmtClock(h.degradeMs)} reprobe@${fmtClock(h.reprobeMs)} result=${h.result || "-"} recovered=${h.recovered ? "YES" : "NO"} ongoing=${fmtDur(h.ongoingSec)}`;
   }
-  const assemble = () => [...lines, ...entryLines(), failHead, ...failLines(), phLine, ...dnsLines, ...eventLines(), healLine].join("\n");
+  const regionLine = d.region
+    ? `region: ${sanitize(d.region.token || "-")} report=${d.region.reportStatus ?? "-"} budget_pct=${d.region.budgetPct ?? "-"} fallback=${d.region.fallback ? "YES" : "NO"}`
+    : "region: -";
+  const assemble = () => [...lines, regionLine, ...entryLines(), failHead, ...failLines(), phLine, ...dnsLines, ...eventLines(), healLine].join("\n");
   const limit = full ? 9000 : 2000;
   let truncated = 0;
   let out = assemble();

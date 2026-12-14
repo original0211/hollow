@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 
 export const CLIENT_UA = "HollowClient/0.1"; // §2-2: custom, no proxy/vpn/tunnel words
 
-export function connectWs(urlStr, { userAgent = CLIENT_UA, pingIntervalMs = null, edgeIp = null, timeoutMs = null } = {}) {
+export function connectWs(urlStr, { userAgent = CLIENT_UA, pingIntervalMs = null, edgeIp = null, timeoutMs = null, extraHeaders = null } = {}) {
   return new Promise((resolve, reject) => {
     const url = new URL(urlStr);
     if (url.protocol !== "wss:" && url.protocol !== "ws:") {
@@ -32,6 +32,7 @@ export function connectWs(urlStr, { userAgent = CLIENT_UA, pingIntervalMs = null
         "Sec-WebSocket-Key": key,
         "Sec-WebSocket-Version": "13",
         "User-Agent": userAgent,
+        ...(extraHeaders || {}),
       },
     });
     let settled = false;

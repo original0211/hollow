@@ -139,6 +139,21 @@
     <label><input type="checkbox" id="auto-connect"> 启动时自动连接（仅限上次成功连接过的配置）</label>
     <div class="field-note" id="note-autoConnect"></div>
 
+    <label for="exit-region">出口大区（区域模式：大区级、国家不保证，实际落地以实测为准；切换需重连）</label>
+    <select id="exit-region">
+      <option value="">自动（默认形态）</option>
+      <option value="wnam">北美西部</option>
+      <option value="enam">北美东部</option>
+      <option value="weur">欧洲西部</option>
+      <option value="eeur">欧洲东部</option>
+      <option value="apac">亚太</option>
+      <option value="apac-ne">亚太东北</option>
+      <option value="apac-se">亚太东南</option>
+      <option value="oc">大洋洲</option>
+    </select>
+    <div class="field-note" id="note-exitRegion"></div>
+    <div class="sub" id="region-budget"></div>
+
     <label><input type="checkbox" id="diag-hide-hosts"> 诊断隐藏目标域名（默认关；哈希分组防随手读、不防字典反推）</label>
     <button id="btn-diag-full" type="button">导出完整诊断文件</button>
     <div class="field-note" id="note-diag"></div>

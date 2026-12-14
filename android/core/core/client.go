@@ -235,6 +235,9 @@ type HollowClient struct {
 	// MUST be non-blocking. OpenStream refuses new streams once
 	// GoAwayCode is set (see OpenStreamWithCallbacks).
 	OnGoAway         func(code byte)
+	// NP-1214-08 §7.7: EXIT_REGION_REPORT once per session.
+	OnRegionReport   func(status, hint byte)
+	RegionReport     *[2]byte
 	openTimeout      time.Duration // NP-1118-54; 0 = disabled
 	streamPendingMax int           // NP-1118-66 (S4); 0 = disabled
 
@@ -873,6 +876,13 @@ func (c *HollowClient) dispatch(f Frame) {
 		}
 	case FTPing:
 		c.sendFrame(BuildFrame(FTPong, f.StreamID, f.Payload), true)
+	case FTExitRegionReport:
+		if len(f.Payload) >= 2 {
+			c.RegionReport = &[2]byte{f.Payload[0], f.Payload[1]}
+			if c.OnRegionReport != nil {
+				c.OnRegionReport(f.Payload[0], f.Payload[1])
+			}
+		}
 	case FTGoAway:
 		// NP-1118-66 (S3): consumed, not just recorded — the
 		// OpenStream gate refuses new streams and the host is

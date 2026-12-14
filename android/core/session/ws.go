@@ -94,7 +94,7 @@ type wsTransport struct {
 // while the TLS ServerName and the WS Host header stay on the
 // URL's hostname — gorilla derives both from the URL, the wrapper
 // below only replaces the dialed address's host part.
-func dialCarrier(ctx context.Context, wsURL string, netDial func(ctx context.Context, network, addr string) (net.Conn, error), counters *byteCounters, edgeIP string) (*wsTransport, error) {
+func dialCarrier(ctx context.Context, wsURL string, netDial func(ctx context.Context, network, addr string) (net.Conn, error), counters *byteCounters, edgeIP string, region ...string) (*wsTransport, error) {
 	if edgeIP != "" {
 		inner := netDial
 		netDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -111,6 +111,10 @@ func dialCarrier(ctx context.Context, wsURL string, netDial func(ctx context.Con
 	}
 	header := http.Header{}
 	header.Set("User-Agent", ClientUA)
+	if len(region) > 0 && region[0] != "" {
+		header.Set("X-Hollow-Exit-Region", region[0])
+		header.Set("X-Hollow-Exit-Region-Required", "1")
+	}
 	conn, _, err := dialer.DialContext(ctx, wsURL, header)
 	if err != nil {
 		return nil, err
