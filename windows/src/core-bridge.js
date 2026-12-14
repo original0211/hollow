@@ -26,7 +26,7 @@ export function backoffDelay(failures, baseMs = 1000, capMs = 60000, rnd = Math.
 }
 
 export class CoreBridge {
-  constructor({ workerUrl, psk, keyId = 1, log = () => {}, makeTransport = null, rotationMs = ROTATION_MS, backoffBaseMs = 1000, backoffCapMs = 60000, edgeIp = null, poolSize = 4, edgeCandidates = null, establishTimeoutMs = 20000, edgeDemoteCooldownMs = 120000, edgeRemeasureAfterMs = 60000, edgeRemeasureMinIntervalMs = 300000, remeasureTickMs = 10000, measureEdgesFn = null, edgeEarlyDeathMs = 120000, remeasureTimeoutMs = 180000, edgeSelfHealExhaustAfter = 3, edgeSelfHealExhaustMs = 600000, suspectFirstByteMs = null, reprobeTimeoutMs = 10000, selfHealStrategy = "B", strategyBWindowMs = 30000, exitRegion = null, regionBudgetUsedSec = 0, regionBudgetLimitSec = 104000 }) {
+  constructor({ workerUrl, psk, keyId = 1, log = () => {}, makeTransport = null, rotationMs = ROTATION_MS, backoffBaseMs = 1000, backoffCapMs = 60000, edgeIp = null, poolSize = 4, edgeCandidates = null, establishTimeoutMs = 20000, edgeDemoteCooldownMs = 120000, edgeRemeasureAfterMs = 60000, edgeRemeasureMinIntervalMs = 300000, remeasureTickMs = 10000, measureEdgesFn = null, edgeEarlyDeathMs = 120000, remeasureTimeoutMs = 180000, edgeSelfHealExhaustAfter = 3, edgeSelfHealExhaustMs = 600000, suspectFirstByteMs = null, reprobeTimeoutMs = 10000, selfHealStrategy = "B", strategyBWindowMs = 30000, exitRegion = null, regionBudgetUsedSec = 0, regionBudgetLimitSec = 52000 }) {
     // NP-1214-01 Piccolo clone B (shadow only, never production
     // default): strategy B triggers re-measure early — >=2 suspect
     // slots OR >=3 flow failures inside the window — instead of
@@ -211,7 +211,10 @@ export class CoreBridge {
     this.poolSize = this.sessions.size;
     // NP-1214-08 region mode (spec §7.7, B案 budget guard):
     // Duration free tier 13,000 GB-s/day / 0.125 GB = 104,000
-    // carrier-seconds/day. 80% surfaces in snapshot; 100% falls
+    // carrier-seconds/day account-wide; per-device default is
+    // half (52,000, NP-1214-13) so two devices share the tier and
+    // establish/teardown tail undercount stays inside the margin.
+    // 80% surfaces in snapshot; 100% falls
     // back to direct explicitly (log + snapshot flag, never silent).
     this.exitRegion = exitRegion;
     this.regionBudgetUsedSec = regionBudgetUsedSec;
@@ -638,6 +641,21 @@ export class CoreBridge {
     };
   }
   _regionBudgetTick() {
+    // Cross-midnight (UTC, matching the persisted budget date):
+    // reset usage and clear fallback so region mode resumes.
+    const today = new Date().toISOString().slice(0, 10);
+    if (this._regionBudgetDate && this._regionBudgetDate !== today) {
+      this.regionBudgetUsedSec = 0;
+      if (this.regionFallback) {
+        this.regionFallback = false;
+        this.log("区域出口日预算已重置，区域模式自动恢复");
+        for (let i = 0; i < this.sessions.size; i++) {
+          const c = this.sessions.slotClient(i);
+          if (c) { try { c.close(); } catch { /* ignore */ } }
+        }
+      }
+    }
+    this._regionBudgetDate = today;
     if (!this._regionActive()) return;
     this.regionBudgetUsedSec += this.sessions.healthyCount() * (this.remeasureTickMs / 1000);
     if (this.regionBudgetUsedSec >= this.regionBudgetLimitSec) {

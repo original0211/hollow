@@ -488,6 +488,7 @@ type Session struct {
 	measuring       bool
 	lastMeasure     time.Time
 	regionUsedSec   int64
+	regionBudgetDate string
 	regionFallback  bool
 	regionReport    *[2]byte
 	strategy        string // NP-1214-10 self-heal strategy ("" = B default)

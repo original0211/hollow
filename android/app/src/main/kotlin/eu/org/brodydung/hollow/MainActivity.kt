@@ -225,7 +225,7 @@ class MainActivity : Activity() {
                 val tokens = arrayOf("", "wnam", "enam", "weur", "eeur",
                     "apac", "apac-ne", "apac-se", "oc")
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("出口大区（大区级、国家不保证，实际落地以实测为准；切换需重连）")
+                    .setTitle("出口大区（大区级、国家不保证，实际落地以实测为准；双设备共享同一免费额度；切换需重连）")
                     .setItems(labels) { _, which ->
                         try {
                             Hollowcore.setExitRegion(tokens[which])

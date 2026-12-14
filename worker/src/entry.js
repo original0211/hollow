@@ -69,6 +69,13 @@ export default {
     // direct). No/invalid header -> direct, byte-identical.
     const regionToken = request.headers.get("X-Hollow-Exit-Region");
     const hint = regionToken ? REGIONS[regionToken] : undefined;
+    if (regionToken && hint === undefined &&
+        request.headers.get("X-Hollow-Exit-Region-Required") === "1") {
+      // NP-1214-13: invalid token + Required refuses, never direct.
+      return new Response(STATIC_PAGE, {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
     if (hint !== undefined) {
       const required = request.headers.get("X-Hollow-Exit-Region-Required") === "1";
       if (env.HOLLOW_DO) {

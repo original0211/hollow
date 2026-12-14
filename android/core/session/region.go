@@ -4,9 +4,11 @@ import "time"
 
 // NP-1214-08 region mode (spec §7.7, B案 budget guard), Go parity
 // with the Windows bridge: pool capped at 2, Duration budget
-// 104,000 carrier-seconds/day (13,000 GB-s / 0.125 GB), 80%
+// 104,000 carrier-seconds/day account-wide (13,000 GB-s /
+// 0.125 GB); per-device default half = 52,000 (NP-1214-13, two
+// devices share the tier, tail undercount inside the margin), 80%
 // surfaces in the snapshot, 100% explicit fallback to direct.
-const regionBudgetLimitSec = 104000
+const regionBudgetLimitSec = 52000
 
 var regionBudgetTick = 10 * time.Second
 
@@ -37,6 +39,25 @@ func (s *Session) regionBudgetLoop() {
 			return
 		case <-t.C:
 		}
+		// Cross-midnight (UTC): reset usage, clear fallback.
+		today := time.Now().UTC().Format("2006-01-02")
+		s.mu.Lock()
+		if s.regionBudgetDate != "" && s.regionBudgetDate != today {
+			s.regionUsedSec = 0
+			if s.regionFallback {
+				s.regionFallback = false
+				s.mu.Unlock()
+				s.diagEvent("region budget reset, region mode resumed")
+				for _, l := range s.lineages() {
+					if c := l.currentClient(); c != nil {
+						c.Close()
+					}
+				}
+				s.mu.Lock()
+			}
+		}
+		s.regionBudgetDate = today
+		s.mu.Unlock()
 		if !s.regionActive() {
 			continue
 		}
