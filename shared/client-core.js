@@ -129,6 +129,7 @@ export class HollowClient {
     this.onCarrierDead = null;
     this.onGoAway = null;
     this.onRegionReport = null; // §7.7: {status,hint} once per session
+    this.earlyDataConfirmed = false; // NP-1214-22: per-carrier capability gate
     this.regionReport = null; // NP-1118-66 (S3): fired once when the server sends GOAWAY
     // Serialize message handling (async crypto in handshake steps; wire order
     // must be observed even for back-to-back messages).
@@ -357,7 +358,7 @@ export class HollowClient {
     // (state "opening"), capped at 64 KiB until OPEN_OK; the server
     // buffers it until the outbound socket is ready. Queued streams
     // pause (already-sent early data is buffered server-side).
-    while (s.pending.length > 0 && (s.state === "open" || s.state === "opening")) {
+    while (s.pending.length > 0 && (s.state === "open" || (s.state === "opening" && this.earlyDataConfirmed))) {
       if (s.state === "opening" && (s.earlySent || 0) >= 65536) return;
       const avail = Math.min(s.sendWindow, this.connSendWindow);
       if (avail <= 0) return;
@@ -506,6 +507,11 @@ export class HollowClient {
       }
       case FT.PING: {
         this._sendFrame(buildFrame(FT.PONG, f.streamId, f.payload), true);
+        break;
+      }
+      case FT.EARLY_DATA_OK: {
+        this.earlyDataConfirmed = true;
+        for (const st of this.streams.values()) this._pumpStream(st);
         break;
       }
       case FT.EXIT_REGION_REPORT: {

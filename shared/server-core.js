@@ -42,7 +42,7 @@ export const HANDSHAKE_DEADLINE_MS = 30000;
 export const WRITER_CLOSE_TIMEOUT_MS = 5000;
 
 export class HollowServer {
-  constructor({ transport, verifiers, ownHost, zoneSuffix, connectFn, fetchFn, streamLingerMs = 120000, maxInFlightOpens = 16, queueDepth = 64, streamWindowGrant = STREAM_WINDOW_GRANT, connWindowGrant = CONN_WINDOW_GRANT, openWatchdogMs = OPEN_WATCHDOG_MS, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchRespMax = FETCH_BODY_MAX, handshakeDeadlineMs = HANDSHAKE_DEADLINE_MS, writerCloseTimeoutMs = WRITER_CLOSE_TIMEOUT_MS, regionReport = null }) {
+  constructor({ transport, verifiers, ownHost, zoneSuffix, connectFn, fetchFn, streamLingerMs = 120000, maxInFlightOpens = 16, queueDepth = 64, streamWindowGrant = STREAM_WINDOW_GRANT, connWindowGrant = CONN_WINDOW_GRANT, openWatchdogMs = OPEN_WATCHDOG_MS, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchRespMax = FETCH_BODY_MAX, handshakeDeadlineMs = HANDSHAKE_DEADLINE_MS, writerCloseTimeoutMs = WRITER_CLOSE_TIMEOUT_MS, regionReport = null, earlyData = false }) {
     // §6.5 v0.2.1 (NP-1117-25): receiver grant targets; passing the
     // INIT values reproduces pre-v0.2.1 behavior exactly (top-up is
     // 0), which is also the per-endpoint rollback switch.
@@ -55,11 +55,12 @@ export class HollowServer {
     this.ownHost = ownHost;
     this.zoneSuffix = zoneSuffix; // e.g. "example.workers.dev"
     this.connectFn = connectFn; this.fetchFn = fetchFn;
-    this.regionReport = regionReport; // §7.7 {status,hint} or null
+    this.regionReport = regionReport;
+    this.earlyData = earlyData; // NP-1214-22 capability declared
     this.state = "hello"; // hello | wait-finished | open | dead
     this.streams = new Map();
     this.queue = []; // FIFO of {streamId, open} (§7.5)
-    this.earlyData = new Map(); // NP-1214-20 0-RTT: streamId -> {chunks, bytes} cap 64 KiB
+    this.earlyBuf = new Map(); // NP-1214-20 0-RTT: streamId -> {chunks, bytes} cap 64 KiB
     // §7.5 as rewritten by spec v0.2.0 (NP-1117-08): occupancy counts
     // IN-FLIGHT ESTABLISHMENTS only. An OPEN takes a slot when its
     // establishment starts and returns it the moment the outbound
@@ -214,6 +215,11 @@ export class HollowServer {
     if (this.regionReport) {
       this._sendFrame(buildFrame(FT.EXIT_REGION_REPORT, 0,
         new Uint8Array([this.regionReport.status, this.regionReport.hint])), true);
+    }
+    // NP-1214-22: confirm early-data capability only when the client
+    // declared it in the upgrade headers; old clients never see it.
+    if (this.earlyData) {
+      this._sendFrame(buildFrame(FT.EARLY_DATA_OK, 0, new Uint8Array(0)), true);
     }
     // §6.5 v0.2.1: top up the client's connection window from the
     // legacy INIT to our grant target.
@@ -386,9 +392,9 @@ export class HollowServer {
       try {
         s.gate = GATE.CONNECT; s.socket = sock;
         s.writer = sock.writable.getWriter();
-        const early = this.earlyData.get(streamId);
+        const early = this.earlyBuf.get(streamId);
         if (early) {
-          this.earlyData.delete(streamId);
+          this.earlyBuf.delete(streamId);
           for (const chunk of early.chunks) {
             const len = chunk.length;
             Promise.resolve(s.writer.write(chunk)).then(
@@ -423,9 +429,9 @@ export class HollowServer {
       (open.schemeHint === SCHEME.HTTP || open.schemeHint === SCHEME.HTTPS);
     if (canFallback && this.fetchActive < FETCH_CONCURRENCY) {
       s.gate = GATE.FETCH; s.fetchBuf = [];
-      const earlyF = this.earlyData.get(streamId);
+      const earlyF = this.earlyBuf.get(streamId);
       if (earlyF) {
-        this.earlyData.delete(streamId);
+        this.earlyBuf.delete(streamId);
         s.fetchBuf = earlyF.chunks;
         s.fetchLen = earlyF.bytes;
       }
@@ -520,7 +526,7 @@ export class HollowServer {
   }
 
   _resetStream(streamId, code) {
-    this.earlyData.delete(streamId);
+    this.earlyBuf.delete(streamId);
     const s = this.streams.get(streamId);
     this._sendFrame(buildFrame(FT.RESET, streamId, resetPayload(code)), true);
     if (s) this._freeStream(s);
@@ -579,11 +585,11 @@ export class HollowServer {
     const s0 = this.streams.get(f.streamId);
     const queued = this.queue.some((e) => e.streamId === f.streamId);
     if (queued || (s0 && !s0.writer && s0.gate !== GATE.FETCH)) {
-      let e = this.earlyData.get(f.streamId);
-      if (!e) { e = { chunks: [], bytes: 0 }; this.earlyData.set(f.streamId, e); }
+      let e = this.earlyBuf.get(f.streamId);
+      if (!e) { e = { chunks: [], bytes: 0 }; this.earlyBuf.set(f.streamId, e); }
       e.bytes += f.payload.length;
       if (e.bytes > 65536) {
-        this.earlyData.delete(f.streamId);
+        this.earlyBuf.delete(f.streamId);
         this._resetStream(f.streamId, ERR.PROTOCOL_ERROR);
         this._noteStreamError();
         return;

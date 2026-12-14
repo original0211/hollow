@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { CoreBridge } from "./core-bridge.js";
 import { loadConfig, saveConfig, loadOrCreatePsk, loadPsk, writePsk, tightenPskAcl, verifierHex, PskCorruptError, pskStatus, configDir, validPort } from "./config.js";
 import { parseAnyPayload, previewOf, buildExportObject, buildLink, qrDataUrl, bgraToRgba, decodeQrFromPixels, validateWorkerUrl, validateHttpPath } from "./pairing.js";
-import { BUILTIN_EDGES, fetchRemoteEdges, fetchMeta, measureEdges, bestEdge, rankedEdges, fetchPreferredPool, coarseScreen } from "./edges.js";
+import { BUILTIN_EDGES, fetchRemoteEdges, fetchMeta, measureEdges, bestEdge, rankedEdges, fetchPreferredPool, coarseScreen, isCloudflareIp } from "./edges.js";
 import { makePacProvider, startPacServer } from "./pac.js";
 import * as sysproxy from "./sysproxy.js";
 import { HelperClient, HELPER_PIPE_PATH } from "./helper-client.js";
@@ -104,7 +104,7 @@ function getBridge() {
         let list = edgeList();
         try {
           let pool = (cfg.preferredPool && Date.now() - cfg.preferredPool.at < 6 * 3600e3)
-            ? cfg.preferredPool.ips : null;
+            ? cfg.preferredPool.ips.filter(isCloudflareIp) : null; // NP-1214-22 cache re-filter
           if (!pool) {
             pool = await fetchPreferredPool();
             if (pool.length) cfg = { ...cfg, preferredPool: { at: Date.now(), ips: pool } };
@@ -113,7 +113,11 @@ function getBridge() {
             const seen = new Set(list.map((e) => e.ip));
             const merged = [...list];
             for (const ip of pool) if (!seen.has(ip)) merged.push({ ip, note: "preferred" });
-            const screened = await coarseScreen(merged.map((e) => e.ip), 20);
+            const screened = await coarseScreen(merged.map((e) => e.ip), 16);
+            for (const e of list) { // builtin quota 4
+              if (screened.length >= 20) break;
+              if (!screened.includes(e.ip)) screened.push(e.ip);
+            }
             if (screened.length) list = screened.map((ip) => ({ ip, note: "preferred" }));
           }
         } catch { /* fail-open to edgeList */ }

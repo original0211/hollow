@@ -109,7 +109,15 @@ func (s *Session) loadPreferredCache() []string {
 	if time.Since(time.Unix(c.At, 0)) > preferredCacheMaxAge {
 		return nil
 	}
-	return c.IPs
+	// NP-1214-22: re-filter cached entries (cache may predate the
+	// CF-range filter or be tampered with).
+	out := []string{}
+	for _, ip := range c.IPs {
+		if isCloudflareIP(ip) {
+			out = append(out, ip)
+		}
+	}
+	return out
 }
 
 func (s *Session) savePreferredCache(ips []string) {

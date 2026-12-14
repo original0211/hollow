@@ -110,6 +110,7 @@ function terminate(request, env, regionReport) {
       connectFn: async ({ hostname, port }) => connect({ hostname, port }),
       fetchFn: (url, init) => fetch(url, init),
       regionReport,
+      earlyData: request.headers.get("X-Hollow-Early-Data") === "1",
     });
     return new Response(null, { status: 101, webSocket: client });
 }

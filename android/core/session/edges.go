@@ -216,7 +216,22 @@ func (s *Session) refreshEdges() {
 				merged = append(merged, ip)
 			}
 		}
-		if screened := s.coarseScreen(ctx, merged, 20); len(screened) > 0 {
+		if screened := s.coarseScreen(ctx, merged, 16); len(screened) > 0 {
+			// NP-1214-22: builtin quota — 4 slots reserved so a bad
+			// pool can never crowd out the known-good entries.
+			have := map[string]bool{}
+			for _, ip := range screened {
+				have[ip] = true
+			}
+			for _, ip := range list {
+				if len(screened) >= 20 {
+					break
+				}
+				if !have[ip] {
+					screened = append(screened, ip)
+					have[ip] = true
+				}
+			}
 			list = screened
 		}
 	}

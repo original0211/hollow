@@ -111,6 +111,7 @@ func dialCarrier(ctx context.Context, wsURL string, netDial func(ctx context.Con
 	}
 	header := http.Header{}
 	header.Set("User-Agent", ClientUA)
+	header.Set("X-Hollow-Early-Data", "1") // NP-1214-22
 	if len(region) > 0 && region[0] != "" {
 		header.Set("X-Hollow-Exit-Region", region[0])
 		header.Set("X-Hollow-Exit-Region-Required", "1")

@@ -239,6 +239,7 @@ type HollowClient struct {
 	// NP-1214-08 §7.7: EXIT_REGION_REPORT once per session.
 	OnRegionReport   func(status, hint byte)
 	RegionReport     *[2]byte
+	EarlyDataConfirmed bool // NP-1214-22 per-carrier gate
 	openTimeout      time.Duration // NP-1118-54; 0 = disabled
 	streamPendingMax int           // NP-1118-66 (S4); 0 = disabled
 
@@ -662,7 +663,7 @@ func (c *HollowClient) topUp(streamID uint32, inc int) {
 func (c *HollowClient) pumpStream(s *ClientStream) {
 	// NP-1214-20 0-RTT first flight: DATA may ride right behind OPEN
 	// (state "opening"), capped at 64 KiB until OPEN_OK.
-	for len(s.pending) > 0 && (s.State == "open" || s.State == "opening") {
+	for len(s.pending) > 0 && (s.State == "open" || (s.State == "opening" && c.EarlyDataConfirmed)) {
 		if s.State == "opening" && s.earlySent >= 65536 {
 			return
 		}
@@ -888,6 +889,11 @@ func (c *HollowClient) dispatch(f Frame) {
 		}
 	case FTPing:
 		c.sendFrame(BuildFrame(FTPong, f.StreamID, f.Payload), true)
+	case FTEarlyDataOK:
+		c.EarlyDataConfirmed = true
+		for _, st := range c.streams {
+			c.pumpStream(st)
+		}
 	case FTExitRegionReport:
 		if len(f.Payload) >= 2 {
 			c.RegionReport = &[2]byte{f.Payload[0], f.Payload[1]}

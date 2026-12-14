@@ -247,6 +247,11 @@ class MainActivity : Activity() {
             }
             addView(diagHideSwitch)
             // NP-1214-08 region picker (大区级、国家不保证；切换需重连)
+            addView(TextView(this@MainActivity).apply {
+                text = "入口优选池会直连拉取公开列表（bestcf.pages.dev），对方可见你的 IP；列表仅含 IP 地址，连接仍经加密握手鉴权。"
+                textSize = 12f
+                setTextColor(color(R.color.ink_2))
+            })
             addView(btn("出口大区（区域模式）") {
                 val labels = arrayOf("自动（默认形态）", "北美西部", "北美东部", "欧洲西部",
                     "欧洲东部", "亚太", "亚太东北", "亚太东南", "大洋洲")

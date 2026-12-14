@@ -32,6 +32,7 @@ export function connectWs(urlStr, { userAgent = CLIENT_UA, pingIntervalMs = null
         "Sec-WebSocket-Key": key,
         "Sec-WebSocket-Version": "13",
         "User-Agent": userAgent,
+        "X-Hollow-Early-Data": "1", // NP-1214-22 capability declaration
         ...(extraHeaders || {}),
       },
     });

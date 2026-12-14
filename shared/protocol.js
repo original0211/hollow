@@ -36,7 +36,7 @@ export const STREAM_ERROR_LIMIT = 10; // §8.2
 export const FT = {
   FINISH: 0x00, OPEN: 0x01, OPEN_OK: 0x02, OPEN_REJECT: 0x03, DATA: 0x04,
   CLOSE: 0x05, RESET: 0x06, WINDOW_UPDATE: 0x07, PING: 0x08, PONG: 0x09,
-  GOAWAY: 0x0a, OPEN_QUEUED: 0x0b, EXIT_REGION_REPORT: 0x0c,
+  GOAWAY: 0x0a, OPEN_QUEUED: 0x0b, EXIT_REGION_REPORT: 0x0c, EARLY_DATA_OK: 0x0d,
 };
 // §7.7 region table: the only expressible regions (sam/afr/me have
 // no code by design). token -> hint code.

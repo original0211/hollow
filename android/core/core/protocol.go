@@ -47,6 +47,7 @@ const (
 	FTGoAway       = 0x0a
 	FTOpenQueued   = 0x0b
 	FTExitRegionReport = 0x0c
+	FTEarlyDataOK      = 0x0d // NP-1214-22 capability confirm
 )
 
 // Error codes (§8.3).
