@@ -1,7 +1,7 @@
 package session
 
 // NP-1214-20 preferred entry pool: borrow CFDirect's optimizer pool
-// sources (bestcf region lists HK/JP/SG/KR/TW), filter to Cloudflare
+// source (wetest per-carrier best list; NP-1214-25), filter to Cloudflare
 // address ranges, merge into edge candidates, and measure in two
 // stages (TCP connect RTT coarse screen -> top 20 -> full handshake
 // median). Fail-open: any fetch failure keeps the builtin/edges list.
@@ -22,11 +22,7 @@ import (
 )
 
 var preferredSources = []string{
-	"https://bestcf.pages.dev/random-region/HK/100.txt",
-	"https://bestcf.pages.dev/random-region/JP/100.txt",
-	"https://bestcf.pages.dev/random-region/SG/100.txt",
-	"https://bestcf.pages.dev/random-region/KR/100.txt",
-	"https://bestcf.pages.dev/random-region/TW/100.txt",
+	"https://www.wetest.vip/page/cloudflare/address_v4.html",
 }
 
 // Cloudflare IPv4 ranges (CFDirect optimizer CF_V4_CIDRS).

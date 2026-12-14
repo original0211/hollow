@@ -85,7 +85,7 @@ func (c *Config) withDefaults() {
 			// kills connections to CF's own 1.1.1.1:53 (opens, then
 			// EOF), while 8.8.8.8 / 9.9.9.9 answer normally. 1.1.1.1
 			// stays as the last resort.
-			c.ResolverAddrs = []string{"8.8.8.8:53", "9.9.9.9:53", "1.1.1.1:53"}
+			c.ResolverAddrs = []string{"8.8.8.8:53", "9.9.9.9:53", "149.112.112.112:53"} // NP-1214-25: 1.1.1.1 is CF-segment, killed
 		}
 	}
 	if c.ResolverAddr == "" && len(c.ResolverAddrs) > 0 {

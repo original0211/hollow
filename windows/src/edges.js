@@ -34,6 +34,15 @@ export function parseEdgesJson(text) {
     if (ip && IPV4.test(ip)) out.push({ ip, note: typeof e === "object" && e ? String(e.note || "").slice(0, 80) : "" });
   }
   if (!out.length) throw new Error("edges payload empty");
+  // NP-1214-25: server-side preferred pool rides the payload.
+  if (Array.isArray(obj.preferred)) {
+    const seen = new Set(out.map((e) => e.ip));
+    for (const ip of obj.preferred.slice(0, 300)) {
+      if (typeof ip === "string" && IPV4.test(ip) && isCloudflareIp(ip) && !seen.has(ip)) {
+        seen.add(ip); out.push({ ip, note: "preferred" });
+      }
+    }
+  }
   return out;
 }
 export function httpBaseOf(workerUrl) {
@@ -133,7 +142,12 @@ function withinDeadline(promise, deadline, what) {
 // thrown as a whole). Deps injectable for tests.
 export async function measureEdges({ workerUrl, psk, keyId = 1, edges, probe = handshakeOnce, meta = fetchMeta, metaPath = null, onProgress = null, probeTimeoutMs = PROBE_TIMEOUT_MS, candidateBudgetMs = 40000 }) {
   const results = {};
-  for (const { ip } of edges) {
+  // NP-1214-25: bounded-parallel candidates (serial at device RTT
+  // took minutes; ranked list arrived after carriers settled).
+  const queue = [...edges];
+  const workers = Array.from({ length: Math.min(8, queue.length) }, async () => {
+    while (queue.length) {
+      const { ip } = queue.shift();
     // NP-1118-59 (fix B): a per-candidate total budget. A single
     // blackholed candidate costs at most one probe timeout (the
     // first failed probe ends its samples) and can never hold
@@ -161,7 +175,9 @@ export async function measureEdges({ workerUrl, psk, keyId = 1, edges, probe = h
       at: new Date().toISOString(),
     };
     if (onProgress) onProgress(ip, results[ip]);
-  }
+    }
+  });
+  await Promise.all(workers);
   return results;
 }
 export function bestEdge(results) {
@@ -188,12 +204,11 @@ export function rankedEdges(results, list = BUILTIN_EDGES) {
 }
 
 // NP-1214-20 preferred entry pool (CFDirect optimizer sources):
-// bestcf region lists, CF-range filtered, merged into candidates;
+// wetest per-carrier best list (NP-1214-25), CF-range filtered, merged into candidates;
 // two-stage measure (TCP coarse screen top20 -> handshake median).
 // Fail-open: any failure keeps the builtin/edges list. The pool is
 // only IPs; SNI + PSK auth unchanged.
-export const PREFERRED_SOURCES = ["HK", "JP", "SG", "KR", "TW"].map(
-  (r) => `https://bestcf.pages.dev/random-region/${r}/100.txt`);
+export const PREFERRED_SOURCES = ["https://www.wetest.vip/page/cloudflare/address_v4.html"];
 const CF_V4_CIDRS = [
   "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22",
   "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18",

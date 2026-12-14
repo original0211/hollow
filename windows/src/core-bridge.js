@@ -750,10 +750,26 @@ export class CoreBridge {
           return;
         }
         this.setEdgeCandidates(list);
+        // NP-1214-25: healthy carriers pinned outside the ranked
+        // top set rebuild onto ranked entries (otherwise preferred
+        // entries never take over live carriers).
+        const top = new Set(list.slice(0, this.sessions.size).map((c) => c.ip));
+        const rttOf = new Map(list.map((c) => [c.ip, c.rttMs]));
+        const best = list[0]?.rttMs;
+        let rebuilt = 0;
         for (let i = 0; i < this.sessions.size; i++) {
-          if (!this.sessions.slotHealthy(i)) this._slotEdge.delete(i);
+          if (!this.sessions.slotHealthy(i)) { this._slotEdge.delete(i); continue; }
+          const pin = this._slotEdge.get(i);
+          // Material gate: pin absent from ranking (bootstrap) or
+          // best is less than half the pin's measured RTT.
+          const material = (pin && !rttOf.has(pin)) || (typeof best === "number" && typeof rttOf.get(pin) === "number" && best * 2 < rttOf.get(pin));
+          if (!top.has(pin) && material) {
+            const c = this.sessions.slotClient(i);
+            if (c) { try { c.close(); } catch { /* ignore */ } rebuilt++; }
+            this._slotEdge.delete(i);
+          }
         }
-        this.log("edge auto re-measure: re-ranked; unhealthy slots re-pin on their next attempt (healthy carriers untouched)");
+        this.log(`edge auto re-measure: re-ranked; ${rebuilt} off-ranked carrier(s) rebuilding onto ranked entries`);
       })
       .catch((e) => { this.log(`edge auto re-measure failed (${String(e && e.message || e)}); keeping the current ranking`); })
       .finally(() => { this._remeasureInFlight = false; });

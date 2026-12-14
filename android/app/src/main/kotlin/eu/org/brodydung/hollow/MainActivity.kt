@@ -248,7 +248,7 @@ class MainActivity : Activity() {
             addView(diagHideSwitch)
             // NP-1214-08 region picker (大区级、国家不保证；切换需重连)
             addView(TextView(this@MainActivity).apply {
-                text = "入口优选池会直连拉取公开列表（bestcf.pages.dev），对方可见你的 IP；列表仅含 IP 地址，连接仍经加密握手鉴权。"
+                text = "入口优选池会直连拉取公开列表（wetest.vip），对方可见你的 IP；列表仅含 IP 地址，连接仍经加密握手鉴权。"
                 textSize = 12f
                 setTextColor(getColor(R.color.ink_2))
             })

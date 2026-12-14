@@ -50,7 +50,8 @@ var ipv4Re = regexp.MustCompile(`^\d{1,3}(\.\d{1,3}){3}$`)
 // and the v1 object form ({edges: [{ip: ...}]}), IPv4 only, ≤64.
 func parseEdgesJSON(body []byte) ([]string, error) {
 	var payload struct {
-		Edges []json.RawMessage `json:"edges"`
+		Edges     []json.RawMessage `json:"edges"`
+		Preferred []string          `json:"preferred"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, fmt.Errorf("edges payload malformed: %w", err)
@@ -80,6 +81,17 @@ func parseEdgesJSON(body []byte) ([]string, error) {
 	}
 	if len(out) == 0 {
 		return nil, errors.New("edges payload empty")
+	}
+	// NP-1214-25: server-side preferred pool rides the edges payload
+	// (client-side list fetch is unreachable on the device path).
+	for _, ip := range payload.Preferred {
+		if len(out) >= 320 {
+			break
+		}
+		if ipv4Re.MatchString(ip) && isCloudflareIP(ip) && !seen[ip] {
+			seen[ip] = true
+			out = append(out, ip)
+		}
 	}
 	return out, nil
 }
@@ -148,12 +160,40 @@ func (s *Session) handshakeProbeOnce(ctx context.Context, ip string) (time.Durat
 // failure disqualifies the candidate, mirroring measureEdges) and
 // returns the ranked survivors, best first.
 func (s *Session) measureEdges(ctx context.Context, list []string) []EdgeCandidate {
-	out := []EdgeCandidate{}
+	// NP-1214-25: parallel first pass (serial 20x3 at device RTT took
+	// ~2 minutes, carriers never got the ranked list in time).
+	type res struct {
+		ip  string
+		rtt time.Duration
+		ok  bool
+	}
+	results := make(chan res, len(list))
+	sem := make(chan struct{}, 8)
 	for _, ip := range list {
-		samples := []time.Duration{}
-		ok := true
-		for i := 0; i < 3; i++ {
+		go func(ip string) {
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			rtt, err := s.handshakeProbeOnce(ctx, ip)
+			results <- res{ip, rtt, err == nil}
+		}(ip)
+	}
+	first := []EdgeCandidate{}
+	for range list {
+		r := <-results
+		if r.ok {
+			first = append(first, EdgeCandidate{IP: r.ip, RTTMs: r.rtt.Milliseconds()})
+		}
+	}
+	sort.Slice(first, func(a, b int) bool { return first[a].RTTMs < first[b].RTTMs })
+	if len(first) > 8 {
+		first = first[:8]
+	}
+	out := []EdgeCandidate{}
+	for _, c := range first {
+		samples := []time.Duration{time.Duration(c.RTTMs) * time.Millisecond}
+		ok := true
+		for i := 0; i < 2; i++ {
+			rtt, err := s.handshakeProbeOnce(ctx, c.IP)
 			if err != nil {
 				ok = false
 				break
@@ -164,7 +204,7 @@ func (s *Session) measureEdges(ctx context.Context, list []string) []EdgeCandida
 			continue
 		}
 		sort.Slice(samples, func(a, b int) bool { return samples[a] < samples[b] })
-		out = append(out, EdgeCandidate{IP: ip, RTTMs: samples[1].Milliseconds()})
+		out = append(out, EdgeCandidate{IP: c.IP, RTTMs: samples[1].Milliseconds()})
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].RTTMs < out[b].RTTMs })
 	return out
@@ -238,6 +278,7 @@ func (s *Session) refreshEdges() {
 	ranked := s.measureEdges(ctx, list)
 	if len(ranked) > 0 {
 		s.setEdgeCandidates(ranked)
+		s.rebuildOffRanked(ranked)
 	}
 }
 
@@ -392,4 +433,40 @@ func (s *Session) redialCap() time.Duration {
 		return 5 * time.Second
 	}
 	return 60 * time.Second
+}
+
+// rebuildOffRanked rotates live carriers pinned outside the ranked
+// top set onto ranked entries (NP-1214-25: carriers established on
+// bootstrap pins otherwise never adopt the preferred entries).
+func (s *Session) rebuildOffRanked(ranked []EdgeCandidate) {
+	top := map[string]bool{}
+	n := s.cfg.poolSize()
+	if n > len(ranked) {
+		n = len(ranked)
+	}
+	for _, c := range ranked[:n] {
+		top[c.IP] = true
+	}
+	lineages := s.lineages()
+	s.mu.Lock()
+	pins := map[int]string{}
+	for i, ip := range s.slotEdges {
+		pins[i] = ip
+	}
+	s.mu.Unlock()
+	rttOf := map[string]int64{}
+	for _, c := range ranked {
+		rttOf[c.IP] = c.RTTMs
+	}
+	for _, l := range lineages {
+		if l == nil || l.currentClient() == nil {
+			continue
+		}
+		pin := pins[l.idx]
+		pinRTT, rankedPin := rttOf[pin]
+		material := (pin != "" && !rankedPin) || (rankedPin && ranked[0].RTTMs*2 < pinRTT)
+		if !top[pin] && material {
+			l.signalRotate()
+		}
+	}
 }

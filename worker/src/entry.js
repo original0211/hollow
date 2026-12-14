@@ -56,7 +56,11 @@ export default {
       return Response.json({ colo: cf.colo || null, country: cf.country || null });
     }
     if (seg && request.method === "GET" && reqUrl.pathname === `/${seg}/edges.json`) {
-      return Response.json({ version: 2, edges: EDGES });
+      // NP-1214-25: preferred pool fetched server-side (client-side
+      // direct fetch of the list host is unreachable on the device
+      // path); cached per isolate, fail-open to builtin only.
+      const preferred = await preferredPool().catch(() => []);
+      return Response.json({ version: 3, edges: EDGES, preferred });
     }
     if ((request.headers.get("Upgrade") || "").toLowerCase() !== "websocket") {
       return new Response(STATIC_PAGE, {
@@ -128,4 +132,46 @@ export class HollowDO {
     const hint = regionToken ? REGIONS[regionToken] : 0;
     return terminate(request, this.env, { status: 1, hint });
   }
+}
+
+// NP-1214-25 server-side preferred pool. Source is wetest (微测网)
+// per-carrier best CF IPs; bestcf random-region lists contain
+// non-CF servers (0/317 CF yield measured) and are not used.
+const PREFERRED_SOURCES = ["https://www.wetest.vip/page/cloudflare/address_v4.html"];
+const CF_V4_CIDRS = [
+  "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22",
+  "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18",
+  "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22",
+  "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+  "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+];
+function ipToInt(ip) {
+  const p = ip.split(".").map(Number);
+  if (p.length !== 4 || p.some((n) => !(n >= 0 && n <= 255))) return null;
+  return ((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]) >>> 0;
+}
+function isCfIp(ip) {
+  const v = ipToInt(ip);
+  if (v === null) return false;
+  return CF_V4_CIDRS.some((cidr) => {
+    const [base, bits] = cidr.split("/");
+    const b = ipToInt(base), n = Number(bits);
+    return (v >>> (32 - n)) === (b >>> (32 - n));
+  });
+}
+let poolCache = { at: 0, ips: [] };
+async function preferredPool() {
+  if (Date.now() - poolCache.at < 3600_000 && poolCache.ips.length) return poolCache.ips;
+  const texts = await Promise.all(PREFERRED_SOURCES.map(async (u) => {
+    const r = await fetch(u, { signal: AbortSignal.timeout(6000) });
+    return r.ok ? await r.text() : "";
+  }));
+  const seen = new Set(); const ips = [];
+  for (const t of texts) for (const line of t.split("\n")) {
+    const m = line.match(/(\d+\.\d+\.\d+\.\d+)/);
+    if (m && isCfIp(m[1]) && !seen.has(m[1])) { seen.add(m[1]); ips.push(m[1]); }
+    if (ips.length >= 300) break;
+  }
+  if (ips.length) poolCache = { at: Date.now(), ips };
+  return ips;
 }
