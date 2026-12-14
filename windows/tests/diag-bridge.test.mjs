@@ -156,3 +156,37 @@ test("reprobeAll: healthy pass, 1 fail rebuilds that slot, events ringed", async
   assert.ok(text.includes("wake reprobe (resume)"), text.slice(0, 400));
   await bridge.disconnect();
 });
+
+test("NP-1214-01 strategy B early trigger (shadow) vs A no-op", async () => {
+  for (const [strategy, expectFires] of [["A", 0], ["B", 1]]) {
+    let fires = 0;
+    const bridge = new CoreBridge({
+      workerUrl: "wss://hollow.example.workers.dev/", psk: Buffer.alloc(32, 1),
+      poolSize: 4,
+      edgeCandidates: [1, 2, 3, 4].map((i) => ({ ip: `203.0.113.${i}`, rttMs: 100 })),
+      measureEdgesFn: async () => { fires++; return bridge.edgeCandidates; },
+      selfHealStrategy: strategy,
+      remeasureTimeoutMs: 200,
+      makeTransport: async () => { throw new Error("no dial"); },
+    });
+    bridge._want = true;
+    const cs = [0, 1, 2, 3].map((i) => {
+      const c = {
+        state: "open", streams: new Map(), opensSent: 0,
+        transport: { lastInboundAt: () => Date.now(), pingIntervalMs: 45000 },
+        openStream: () => ({ id: 1, opened: Promise.resolve(), onData: null, write: () => true, reset() {} }),
+        close() { this.state = "dead"; },
+      };
+      c._hollowBirth = { slot: i, ip: `203.0.113.${i + 1}`, bornAt: Date.now() };
+      bridge._instrument(c);
+      bridge.sessions.adopt(c);
+      return c;
+    });
+    cs[0]._hollowSuspect = true;
+    cs[1]._hollowSuspect = true;
+    bridge._maybeStrategyBTrigger();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(fires, expectFires, `strategy ${strategy}`);
+    await bridge.disconnect().catch(() => {});
+  }
+});

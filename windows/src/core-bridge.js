@@ -26,7 +26,15 @@ export function backoffDelay(failures, baseMs = 1000, capMs = 60000, rnd = Math.
 }
 
 export class CoreBridge {
-  constructor({ workerUrl, psk, keyId = 1, log = () => {}, makeTransport = null, rotationMs = ROTATION_MS, backoffBaseMs = 1000, backoffCapMs = 60000, edgeIp = null, poolSize = 4, edgeCandidates = null, establishTimeoutMs = 20000, edgeDemoteCooldownMs = 120000, edgeRemeasureAfterMs = 60000, edgeRemeasureMinIntervalMs = 300000, remeasureTickMs = 10000, measureEdgesFn = null, edgeEarlyDeathMs = 120000, remeasureTimeoutMs = 180000, edgeSelfHealExhaustAfter = 3, edgeSelfHealExhaustMs = 600000, suspectFirstByteMs = null, reprobeTimeoutMs = 10000 }) {
+  constructor({ workerUrl, psk, keyId = 1, log = () => {}, makeTransport = null, rotationMs = ROTATION_MS, backoffBaseMs = 1000, backoffCapMs = 60000, edgeIp = null, poolSize = 4, edgeCandidates = null, establishTimeoutMs = 20000, edgeDemoteCooldownMs = 120000, edgeRemeasureAfterMs = 60000, edgeRemeasureMinIntervalMs = 300000, remeasureTickMs = 10000, measureEdgesFn = null, edgeEarlyDeathMs = 120000, remeasureTimeoutMs = 180000, edgeSelfHealExhaustAfter = 3, edgeSelfHealExhaustMs = 600000, suspectFirstByteMs = null, reprobeTimeoutMs = 10000, selfHealStrategy = "A", strategyBWindowMs = 30000 }) {
+    // NP-1214-01 Piccolo clone B (shadow only, never production
+    // default): strategy B triggers re-measure early — >=2 suspect
+    // slots OR >=3 flow failures inside the window — instead of
+    // waiting for the degraded-credit trigger. Everything else
+    // (min interval, in-flight guard, ranking application) is
+    // byte-identical to the frozen本体 strategy A.
+    this.selfHealStrategy = selfHealStrategy;
+    this.strategyBWindowMs = strategyBWindowMs;
     this.suspectFirstByteMs = suspectFirstByteMs; // test override (NP-1210-09)
     this.reprobeTimeoutMs = reprobeTimeoutMs;
     this._reprobing = false;
@@ -485,6 +493,7 @@ export class CoreBridge {
           slot: client._hollowBirth ? client._hollowBirth.slot : null,
           phoenix: Math.max(0, streak - 1), giveup: streak >= 3,
         });
+        this._maybeStrategyBTrigger();
       });
       this._rollDay(); this.stats.streams++;
       this._emit("stats", { stats: { ...this.stats } });
@@ -537,6 +546,7 @@ export class CoreBridge {
               client._hollowSuspect = true;
               const slot = client._hollowBirth ? client._hollowBirth.slot : null;
               this._diagEvents.push({ ms: Date.now(), text: `C${slot} suspect (missed pong + first-byte timeout ${Math.round(thresholdMs / 1000)}s), unscheduled` });
+              this._maybeStrategyBTrigger();
               this.log(`carrier suspect: slot ${slot} unscheduled for new streams`);
             }
           }, thresholdMs);
@@ -571,6 +581,26 @@ export class CoreBridge {
   // usedByOthers semantics in _pickSlotEdge), and only
   // UNHEALTHY slots have their stale pin dropped so their next
   // attempt re-picks from the fresh ranking.
+  // NP-1214-01 strategy B early trigger (shadow). No-op unless
+  // selfHealStrategy === "B".
+  _maybeStrategyBTrigger() {
+    if (this.selfHealStrategy !== "B") return;
+    if (!this._want || !this.edgeCandidates || !this.measureEdgesFn) return;
+    if (this._remeasureInFlight) return;
+    if (Date.now() - this._lastRemeasureAt < this.edgeRemeasureMinIntervalMs) return;
+    let suspects = 0;
+    for (let i = 0; i < this.sessions.size; i++) {
+      const c = this.sessions.slotClient(i);
+      if (c && c._hollowSuspect) suspects++;
+    }
+    const now = Date.now();
+    const recentFails = this._diagFlow.list().filter((f) => now - f.ms <= this.strategyBWindowMs).length;
+    if (suspects >= 2 || recentFails >= 3) {
+      this.log(`strategy B early re-measure: suspects=${suspects} flowFails${Math.round(this.strategyBWindowMs / 1000)}s=${recentFails}`);
+      this._fireRemeasure();
+    }
+  }
+
   _remeasureTick() {
     if (!this._want || !this.edgeCandidates || !this.measureEdgesFn) {
       this._degradedCreditMs = 0; this._degradedSinceAt = 0; this._fullSinceAt = 0;
