@@ -205,6 +205,21 @@ func (s *Session) refreshEdges() {
 	s.diagReprobe()
 	s.refreshBootstrap(ctx)
 	list := s.fetchEdgesList(ctx)
+	// NP-1214-20: merge the preferred pool (fail-open) and coarse-
+	// screen by TCP RTT before the handshake-median stage.
+	if pool := s.fetchPreferredPool(ctx); len(pool) > 0 {
+		seen := map[string]bool{}
+		merged := []string{}
+		for _, ip := range append(list, pool...) {
+			if !seen[ip] {
+				seen[ip] = true
+				merged = append(merged, ip)
+			}
+		}
+		if screened := s.coarseScreen(ctx, merged, 20); len(screened) > 0 {
+			list = screened
+		}
+	}
 	ranked := s.measureEdges(ctx, list)
 	if len(ranked) > 0 {
 		s.setEdgeCandidates(ranked)

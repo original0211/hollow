@@ -43,6 +43,7 @@ type Config struct {
 	PoolSize       int `json:"poolSize"` // carriers in the pool; 0 = default, clamped 1-8
 	// NP-1214-08 region mode (spec §7.7): "" = direct (default).
 	ExitRegion          string `json:"exitRegion"`
+	PreferredCachePath  string `json:"-"` // NP-1214-20 pool cache file
 	RegionBudgetUsedSec int64  `json:"-"`
 	OnRegionBudget      func(usedSec int64)
 }

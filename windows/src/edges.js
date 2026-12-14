@@ -4,6 +4,7 @@
 // (3 probes, median). Presentation rule (plan §5): a candidate is labelled
 // by its measured landing — "落地 colo 所在国" — never a promised country.
 import https from "node:https";
+import net from "node:net";
 import { HollowClient } from "../vendor/shared/client-core.js";
 import { connectWs } from "../vendor/cli/src/ws-client.js";
 
@@ -184,4 +185,88 @@ export function rankedEdges(results, list = BUILTIN_EDGES) {
     }
   }
   return out.sort((a, b) => a.rttMs - b.rttMs);
+}
+
+// NP-1214-20 preferred entry pool (CFDirect optimizer sources):
+// bestcf region lists, CF-range filtered, merged into candidates;
+// two-stage measure (TCP coarse screen top20 -> handshake median).
+// Fail-open: any failure keeps the builtin/edges list. The pool is
+// only IPs; SNI + PSK auth unchanged.
+export const PREFERRED_SOURCES = ["HK", "JP", "SG", "KR", "TW"].map(
+  (r) => `https://bestcf.pages.dev/random-region/${r}/100.txt`);
+const CF_V4_CIDRS = [
+  "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22",
+  "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18",
+  "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22",
+  "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+  "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+];
+const ipv4Int = (ip) => ip.split(".").reduce((a, b) => a * 256 + Number(b), 0);
+export function isCloudflareIp(ip) {
+  if (!IPV4.test(ip)) return false;
+  const v = ipv4Int(ip);
+  return CF_V4_CIDRS.some((cidr) => {
+    const [base, bits] = cidr.split("/");
+    const size = 2 ** (32 - Number(bits));
+    return Math.floor(v / size) === Math.floor(ipv4Int(base) / size);
+  });
+}
+export function parsePreferredList(text) {
+  const out = [];
+  const seen = new Set();
+  for (const line of String(text).split("\n")) {
+    let host = line.trim().split(/[#\s]/)[0] || "";
+    host = host.replace(/:\d+$/, "");
+    if (host && !seen.has(host) && isCloudflareIp(host)) {
+      seen.add(host);
+      out.push(host);
+    }
+  }
+  return out;
+}
+function fetchText(url, timeoutMs = 6000) {
+  return new Promise((resolve) => {
+    const req = https.get(url, { timeout: timeoutMs }, (res) => {
+      let body = "";
+      res.on("data", (d) => { body += d; if (body.length > 262144) req.destroy(); });
+      res.on("end", () => resolve(body));
+    });
+    req.on("timeout", () => { req.destroy(); resolve(""); });
+    req.on("error", () => resolve(""));
+  });
+}
+export async function fetchPreferredPool({ sources = PREFERRED_SOURCES, cap = 300 } = {}) {
+  const bodies = await Promise.all(sources.map((u) => fetchText(u)));
+  const seen = new Set();
+  const out = [];
+  for (const b of bodies) {
+    for (const ip of parsePreferredList(b)) {
+      if (!seen.has(ip)) { seen.add(ip); out.push(ip); }
+    }
+  }
+  return out.slice(0, cap);
+}
+export function tcpProbeRtt(ip, timeoutMs = 2000) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const sock = net.connect({ host: ip, port: 443 });
+    const done = (v) => { try { sock.destroy(); } catch {} resolve(v); };
+    sock.setTimeout(timeoutMs, () => done(null));
+    sock.on("connect", () => done(Date.now() - t0));
+    sock.on("error", () => done(null));
+  });
+}
+export async function coarseScreen(ips, topN = 20, probe = tcpProbeRtt) {
+  const results = [];
+  let i = 0;
+  async function worker() {
+    while (i < ips.length) {
+      const ip = ips[i++];
+      const rtt = await probe(ip);
+      if (rtt !== null) results.push({ ip, rtt });
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(32, ips.length) }, worker));
+  results.sort((a, b) => a.rtt - b.rtt);
+  return results.slice(0, topN).map((r) => r.ip);
 }

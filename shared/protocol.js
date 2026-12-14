@@ -21,8 +21,8 @@ export const STREAM_WINDOW_INIT = 256 * 1024; // §6.5: 256 KiB
 // interoperate: the old peer simply never receives a smaller grant
 // than the INIT it assumed, and a new sender never assumes more than
 // the INIT until a top-up actually arrives.
-export const CONN_WINDOW_GRANT = 8 << 20; // §6.5 v0.2.1: 8 MiB
-export const STREAM_WINDOW_GRANT = 1 << 20; // §6.5 v0.2.1: 1 MiB
+export const CONN_WINDOW_GRANT = 16 << 20; // §6.5, NP-1214-20: 16 MiB
+export const STREAM_WINDOW_GRANT = 4 << 20; // §6.5, NP-1214-20: 4 MiB
 export const MERGE_WINDOW_MS = 2; // §6.4
 export const MAX_OCCUPANCY = 6; // §7.5 (worst case, U-1 open)
 export const QUEUE_DEPTH = 32; // §7.5

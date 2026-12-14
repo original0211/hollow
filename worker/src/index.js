@@ -987,8 +987,8 @@ const STREAM_WINDOW_INIT = 256 * 1024; // §6.5: 256 KiB
 // interoperate: the old peer simply never receives a smaller grant
 // than the INIT it assumed, and a new sender never assumes more than
 // the INIT until a top-up actually arrives.
-const CONN_WINDOW_GRANT = 8 << 20; // §6.5 v0.2.1: 8 MiB
-const STREAM_WINDOW_GRANT = 1 << 20; // §6.5 v0.2.1: 1 MiB
+const CONN_WINDOW_GRANT = 16 << 20; // §6.5, NP-1214-20: 16 MiB
+const STREAM_WINDOW_GRANT = 4 << 20; // §6.5, NP-1214-20: 4 MiB
 const MERGE_WINDOW_MS = 2; // §6.4
 const MAX_OCCUPANCY = 6; // §7.5 (worst case, U-1 open)
 const QUEUE_DEPTH = 32; // §7.5
@@ -1399,6 +1399,7 @@ class HollowServer {
     this.state = "hello"; // hello | wait-finished | open | dead
     this.streams = new Map();
     this.queue = []; // FIFO of {streamId, open} (§7.5)
+    this.earlyData = new Map(); // NP-1214-20 0-RTT: streamId -> {chunks, bytes} cap 64 KiB
     // §7.5 as rewritten by spec v0.2.0 (NP-1117-08): occupancy counts
     // IN-FLIGHT ESTABLISHMENTS only. An OPEN takes a slot when its
     // establishment starts and returns it the moment the outbound
@@ -1725,6 +1726,16 @@ class HollowServer {
       try {
         s.gate = GATE.CONNECT; s.socket = sock;
         s.writer = sock.writable.getWriter();
+        const early = this.earlyData.get(streamId);
+        if (early) {
+          this.earlyData.delete(streamId);
+          for (const chunk of early.chunks) {
+            const len = chunk.length;
+            Promise.resolve(s.writer.write(chunk)).then(
+              () => this._consume(s, len),
+              () => { if (!this.dead && !s.dead) this._resetStream(s.id, ERR.TARGET_UNREACHABLE); });
+          }
+        }
         this._sendFrame(buildFrame(FT.OPEN_OK, streamId, new Uint8Array([GATE.CONNECT])), true);
         this._pumpSocket(s);
       } catch (e) {
@@ -1752,6 +1763,12 @@ class HollowServer {
       (open.schemeHint === SCHEME.HTTP || open.schemeHint === SCHEME.HTTPS);
     if (canFallback && this.fetchActive < FETCH_CONCURRENCY) {
       s.gate = GATE.FETCH; s.fetchBuf = [];
+      const earlyF = this.earlyData.get(streamId);
+      if (earlyF) {
+        this.earlyData.delete(streamId);
+        s.fetchBuf = earlyF.chunks;
+        s.fetchLen = earlyF.bytes;
+      }
       this.fetchActive++;
       s.occupiesFetch = true;
       // §7.5 fetch gate (NP-1117-10 must-fix C, frozen letter): unlike
@@ -1843,6 +1860,7 @@ class HollowServer {
   }
 
   _resetStream(streamId, code) {
+    this.earlyData.delete(streamId);
     const s = this.streams.get(streamId);
     this._sendFrame(buildFrame(FT.RESET, streamId, resetPayload(code)), true);
     if (s) this._freeStream(s);
@@ -1895,9 +1913,25 @@ class HollowServer {
   }
 
   _onData(f) {
-    const q = this.queue.findIndex((e) => e.streamId === f.streamId);
-    if (q >= 0) { this._noteStreamError(); return; } // DATA on queued stream: ignore+count
-    const s = this.streams.get(f.streamId);
+    // NP-1214-20 0-RTT first flight: DATA before the outbound socket
+    // is ready (queued or connecting) is buffered up to 64 KiB and
+    // flushed on establishment; overflow RESETs the stream.
+    const s0 = this.streams.get(f.streamId);
+    const queued = this.queue.some((e) => e.streamId === f.streamId);
+    if (queued || (s0 && !s0.writer && s0.gate !== GATE.FETCH)) {
+      let e = this.earlyData.get(f.streamId);
+      if (!e) { e = { chunks: [], bytes: 0 }; this.earlyData.set(f.streamId, e); }
+      e.bytes += f.payload.length;
+      if (e.bytes > 65536) {
+        this.earlyData.delete(f.streamId);
+        this._resetStream(f.streamId, ERR.PROTOCOL_ERROR);
+        this._noteStreamError();
+        return;
+      }
+      e.chunks.push(f.payload);
+      return;
+    }
+    const s = s0;
     if (!s) return; // data for unknown stream: drop (may race a RESET)
     if (s.outEof && s.lingerTimer) this._armLinger(s); // P2: data activity resets the idle linger
     if (s.remoteClosed) {

@@ -353,17 +353,24 @@ export class HollowClient {
   }
 
   _pumpStream(s) {
-    while (s.pending.length > 0 && (s.state === "open")) {
+    // NP-1214-20 0-RTT first flight: DATA may ride right behind OPEN
+    // (state "opening"), capped at 64 KiB until OPEN_OK; the server
+    // buffers it until the outbound socket is ready. Queued streams
+    // pause (already-sent early data is buffered server-side).
+    while (s.pending.length > 0 && (s.state === "open" || s.state === "opening")) {
+      if (s.state === "opening" && (s.earlySent || 0) >= 65536) return;
       const avail = Math.min(s.sendWindow, this.connSendWindow);
       if (avail <= 0) return;
       const head = s.pending[0];
-      const take = Math.min(head.length, avail, MAX_PAYLOAD);
+      let take = Math.min(head.length, avail, MAX_PAYLOAD);
+      if (s.state === "opening") take = Math.min(take, 65536 - (s.earlySent || 0));
       const chunk = head.subarray(0, take);
       if (take === head.length) s.pending.shift();
       else s.pending[0] = head.subarray(take);
       s.pendingBytes -= take;
       s.sendWindow -= take; this.connSendWindow -= take;
       this._sendFrame(buildFrame(FT.DATA, s.id, chunk), false);
+      if (s.state === "opening") s.earlySent = (s.earlySent || 0) + chunk.length;
     }
     if (s.pending.length === 0) {
       if (s.closePending && !s.localClosed) this._sendCloseFrame(s);

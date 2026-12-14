@@ -59,6 +59,9 @@ func TestTranscriptReplay(t *testing.T) {
 		EphemeralOverride: eph,
 		RandomOverride:    un(t, tr.ClientRandom),
 		PaddingOverride:   un(t, tr.ClientPadding),
+		// NP-1214-20: golden vectors pin the legacy grant top-ups.
+		StreamWindowGrant: 1 << 20,
+		ConnWindowGrant:   8 << 20,
 	})
 
 	sentIdx := 0 // consumed prefix of ft.sent

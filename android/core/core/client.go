@@ -80,7 +80,8 @@ type ClientStream struct {
 	QueuedInfo *QueuedInfo
 
 	pending      [][]byte
-	pendingBytes int // NP-1118-66 (S4): bytes held in pending
+	pendingBytes int
+	earlySent    int // NP-1214-20 0-RTT bytes sent pre-OPEN_OK // NP-1118-66 (S4): bytes held in pending
 	sendWindow   int
 	recvWindow   int
 	recvUnacked  int
@@ -659,7 +660,12 @@ func (c *HollowClient) topUp(streamID uint32, inc int) {
 }
 
 func (c *HollowClient) pumpStream(s *ClientStream) {
-	for len(s.pending) > 0 && s.State == "open" {
+	// NP-1214-20 0-RTT first flight: DATA may ride right behind OPEN
+	// (state "opening"), capped at 64 KiB until OPEN_OK.
+	for len(s.pending) > 0 && (s.State == "open" || s.State == "opening") {
+		if s.State == "opening" && s.earlySent >= 65536 {
+			return
+		}
 		avail := s.sendWindow
 		if c.connSendWindow < avail {
 			avail = c.connSendWindow
@@ -675,6 +681,9 @@ func (c *HollowClient) pumpStream(s *ClientStream) {
 		if MaxPayload < take {
 			take = MaxPayload
 		}
+		if s.State == "opening" && 65536-s.earlySent < take {
+			take = 65536 - s.earlySent
+		}
 		chunk := head[:take]
 		if take == len(head) {
 			s.pending = s.pending[1:]
@@ -685,6 +694,9 @@ func (c *HollowClient) pumpStream(s *ClientStream) {
 		s.sendWindow -= take
 		c.connSendWindow -= take
 		c.sendFrame(BuildFrame(FTData, s.ID, chunk), false)
+		if s.State == "opening" {
+			s.earlySent += take
+		}
 	}
 	if len(s.pending) == 0 {
 		if s.closePending && !s.localClosed {

@@ -25,8 +25,8 @@ const (
 	// expressed as an immediate WINDOW_UPDATE top-up at session /
 	// stream start; the INIT values stay the symmetric starting
 	// assumption (see the JS original, shared/protocol.js).
-	ConnWindowGrant   = 8 << 20 // §6.5 v0.2.1: 8 MiB
-	StreamWindowGrant = 1 << 20 // §6.5 v0.2.1: 1 MiB
+	ConnWindowGrant   = 16 << 20 // §6.5, NP-1214-20: 16 MiB
+	StreamWindowGrant = 4 << 20 // §6.5, NP-1214-20: 4 MiB
 	MergeWindow      = 2 * time.Millisecond // §6.4
 	RecordFailLimit  = 3                    // §6.1 consecutive
 	StreamErrorLimit = 10                   // §8.2

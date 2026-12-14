@@ -121,6 +121,7 @@ func StartVPN(cfgJSONText string, tunFD int, protector Protector) error {
 		RegionBudgetUsedSec: loadRegionBudget(),
 		OnRegionBudget:      saveRegionBudget,
 		BootstrapIPs:   pairing.LoadBootstrapIPs(pairingDir),
+		PreferredCachePath: filepath.Join(pairingDir, "preferred-pool.json"),
 		OnBootstrapIPs: func(ips []string) { _ = pairing.SaveBootstrapIPs(pairingDir, ips) },
 	}, tunFD, protector)
 	if err != nil {
