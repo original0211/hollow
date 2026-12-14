@@ -229,6 +229,14 @@ func (l *lineage) rotate(ctx context.Context, drainOld bool) error {
 			}
 		}()
 	}
+	// NP-1214-18: parallel establishment orphan window — a late
+	// lineage must not install a live client into a stopped/fatal
+	// session (sibling auth-fatal or stop during start).
+	if l.fatal || l.pool.isStopping() {
+		client.Close()
+		tport.Close()
+		return errors.New("session: lineage stopped before install")
+	}
 	l.mu.Lock()
 	old := l.client
 	l.client = client
