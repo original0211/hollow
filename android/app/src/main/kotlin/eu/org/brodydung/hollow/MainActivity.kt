@@ -34,6 +34,7 @@ import org.json.JSONObject
 class MainActivity : Activity() {
 
     private lateinit var stateView: TextView
+    private lateinit var carrierDotsView: TextView
     private lateinit var detailView: TextView
     private lateinit var readingsView: TextView
     private lateinit var noticesView: TextView
@@ -126,6 +127,7 @@ class MainActivity : Activity() {
         stateView = TextView(this).apply {
             textSize = 24f; text = "未连接"; setTextColor(getColor(R.color.ink))
         }
+        carrierDotsView = TextView(this).apply { textSize = 18f }
         detailView = TextView(this).apply { setTextColor(getColor(R.color.ink_2)) }
         readingsView = TextView(this).apply {
             textSize = 15f; setTextColor(getColor(R.color.ink))
@@ -271,6 +273,22 @@ class MainActivity : Activity() {
             addView(log)
         }
 
+        // NP-1214-09 mock cards: surface + line stroke + 12dp radius.
+        fun card(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val d = resources.displayMetrics.density
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(getColor(R.color.surface))
+                setStroke((1 * d).toInt(), getColor(R.color.line))
+                cornerRadius = 12 * d
+            }
+            setPadding((16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt(), (16 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (16 * d).toInt()
+            }
+        }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             // NP-1214-07 logo A header mark.
@@ -288,12 +306,18 @@ class MainActivity : Activity() {
                     setTextColor(getColor(R.color.ink))
                 })
             })
-            addView(stateView)
-            addView(detailView)
-            addView(readingsView)
-            addView(noticesView)
-            addView(mainButton)
-            addView(retryButton)
+            addView(card().apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                addView(stateView)
+                addView(detailView)
+                addView(carrierDotsView)
+                addView(mainButton)
+                addView(retryButton)
+            })
+            addView(card().apply {
+                addView(readingsView)
+                addView(noticesView)
+            })
             addView(diagBanner)
             addView(errorCard)
             addView(wizardSection)
@@ -535,6 +559,19 @@ class MainActivity : Activity() {
                 android.net.Uri.parse(st.optString("wsUrl")).host ?: st.optString("wsUrl")
             } catch (_: Exception) {
                 st.optString("wsUrl")
+            }
+            run {
+                val total = st.optInt("poolSize")
+                val liveN = st.optInt("liveCarriers")
+                val sb = android.text.SpannableStringBuilder()
+                for (i in 0 until total) {
+                    val start = sb.length
+                    sb.append("\u25CF ")
+                    sb.setSpan(android.text.style.ForegroundColorSpan(
+                        getColor(if (i < liveN) R.color.success else R.color.ink_3)),
+                        start, start + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                carrierDotsView.text = sb
             }
             readingsView.text =
                 "下载速率 ${fmtBytes(rateDown)}/s · 上传速率 ${fmtBytes(rateUp)}/s\n" +

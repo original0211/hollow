@@ -101,6 +101,14 @@ function render() {
   $("rate-down").textContent = connected ? fmtRate(trafficRates.downRate) : "—";
   $("rate-up").textContent = connected ? fmtRate(trafficRates.upRate) : "—";
   $("health").textContent = snapshot.poolSize ? `${snapshot.liveCarriers}/${snapshot.poolSize}` : "—";
+  // NP-1214-09 carrier dot matrix (mock health card).
+  const dotsEl = $("carrier-dots");
+  if (dotsEl) {
+    const total = snapshot.poolSize || 0;
+    let html = "";
+    for (let i = 0; i < total; i++) html += `<span class="cdot${i < snapshot.liveCarriers ? " ok" : " dead"}"></span>`;
+    if (dotsEl.innerHTML !== html) dotsEl.innerHTML = html;
+  }
   $("duration").textContent = snapshot.connectedSince ? fmtDuration(Date.now() - snapshot.connectedSince) : "—";
   const pins = Object.entries(snapshot.slotEdges || {}).sort((a, b) => Number(a[0]) - Number(b[0]));
   if (pins.length) {
@@ -134,6 +142,7 @@ function render() {
   if (snapshot.state === "connected" || snapshot.state === "reconnecting") { btn.textContent = "断开"; btn.disabled = false; }
   else if (snapshot.state === "connecting") { btn.textContent = "连接中…"; btn.disabled = true; }
   else { btn.textContent = "连接"; btn.disabled = false; }
+  btn.className = "core-btn" + (v.dot ? " " + v.dot : "");
   // error card
   const card = $("error-card");
   if (snapshot.state === "error") {

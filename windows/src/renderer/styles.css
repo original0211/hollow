@@ -141,3 +141,26 @@ details.drawer pre { margin-top: var(--sp-2); }
 
 /* NP-1214-07 logo A header mark */
 .logo-mark { width: 26px; height: 26px; vertical-align: -5px; margin-right: 8px; color: var(--accent); }
+
+/* NP-1214-09 mock layout: top nav, core button, grid cards. */
+.topnav { display: flex; gap: var(--sp-4); margin-bottom: var(--sp-4); border-bottom: 1px solid var(--line); padding-bottom: var(--sp-2); }
+.topnav a { color: var(--sub); text-decoration: none; font-size: var(--fs-3); padding: var(--sp-1) 2px; }
+.topnav a.on { color: var(--accent); font-weight: 650; }
+.card { border-radius: 12px; }
+.hero { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); padding: var(--sp-5) var(--sp-4); text-align: center; }
+.core-btn { width: 96px; height: 96px; border-radius: 50%; border: 3px solid var(--ink-3); background: var(--surface); color: var(--ink-2); font-size: var(--fs-4); font-weight: 650; cursor: pointer; margin: 0; }
+.core-btn.ok { border-color: var(--success); color: var(--success); }
+.core-btn.warn, .core-btn.busy { border-color: var(--warning); color: var(--warning); }
+.core-btn.busy { animation: pulse 1.1s ease-in-out infinite; }
+.core-btn.err { border-color: var(--danger); color: var(--danger); }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); }
+.card.mini { margin-bottom: 0; }
+.card.mini.wide { grid-column: span 2; }
+.card.mini h3 { margin: 0 0 var(--sp-3); font-size: var(--fs-1); color: var(--sub); letter-spacing: .04em; }
+.grid { margin-bottom: var(--sp-4); }
+.carrier-dots { display: flex; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.cdot { width: 14px; height: 14px; border-radius: 50%; background: var(--ink-3); }
+.cdot.ok { background: var(--success); }
+.cdot.dead { background: var(--ink-3); }
+.diag-banner { margin-bottom: var(--sp-4); }
+label { min-height: 32px; }

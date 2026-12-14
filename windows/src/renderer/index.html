@@ -19,35 +19,52 @@
     <button id="btn-imp-cancel">取消</button>
   </div>
 
-  <!-- (a) Status hero: the connection state is the subject. -->
-  <section class="card hero">
+  <!-- NP-1214-09 per NP-1214-04 mock: banner, core-button status
+       card, carrier/traffic/landing/diag grid cards. All ids kept. -->
+  <nav class="topnav">
+    <a href="#hero-card" class="on">首页</a><a href="#settings-card">设置</a><a href="#log-drawer">日志</a><a href="#pairing-card">关于</a>
+  </nav>
+  <div class="diag-banner" id="diag-banner" hidden>
+    <span id="diag-banner-text"></span>
+    <button id="btn-banner-diag" type="button" class="primary">复制诊断</button>
+    <button id="btn-banner-ignore" type="button">忽略</button>
+  </div>
+  <section class="card hero" id="hero-card">
+    <button class="core-btn" id="btn-toggle">连接</button>
     <div class="hero-top">
       <span class="dot" id="state-dot"></span>
       <div class="state" id="state">状态：—</div>
     </div>
     <div class="sub" id="detail"></div>
     <div class="statusline" id="busy-line">服务端繁忙，正在排队等待空位…</div>
-    <div class="readings">
-      <div class="reading"><span class="r-label">下载速率</span><span class="r-value" id="rate-down">—</span></div>
-      <div class="reading"><span class="r-label">上传速率</span><span class="r-value" id="rate-up">—</span></div>
-      <div class="reading"><span class="r-label">承载健康</span><span class="r-value" id="health">—</span></div>
-      <div class="reading"><span class="r-label">已连接</span><span class="r-value" id="duration">—</span></div>
-      <div class="reading wide"><span class="r-label">入口（实测往返）</span><span class="r-value" id="entries">—</span></div>
-      <div class="reading wide"><span class="r-label">落地（经 /meta 实测）</span><span class="r-value" id="landing">—</span></div>
-      <div class="reading"><span class="r-label">本地入口</span><span class="r-value" id="socks-addr">—</span></div>
-      <div class="reading"><span class="r-label">本次流量（隧道线速字节）</span><span class="r-value" id="traffic-total">—</span></div>
-    </div>
     <div class="sub" id="day-stats"></div>
     <div class="sub" id="tun-status"></div>
-    <button class="primary big" id="btn-toggle">连接</button>
-    <button id="btn-retry" hidden>一键重试</button>
-    <button id="btn-copy-diag" type="button">复制诊断</button>
-    <div class="diag-banner" id="diag-banner" hidden>
-      <span id="diag-banner-text"></span>
-      <button id="btn-banner-diag" type="button">复制诊断</button>
-      <button id="btn-banner-ignore" type="button">忽略</button>
-    </div>
   </section>
+  <div class="grid">
+    <section class="card mini">
+      <h3>承载健康</h3>
+      <div class="carrier-dots" id="carrier-dots"></div>
+      <div class="reading"><span class="r-label">在线承载</span><span class="r-value" id="health">—</span></div>
+      <div class="reading"><span class="r-label">已连接</span><span class="r-value" id="duration">—</span></div>
+    </section>
+    <section class="card mini">
+      <h3>流量</h3>
+      <div class="reading"><span class="r-label">下载速率</span><span class="r-value" id="rate-down">—</span></div>
+      <div class="reading"><span class="r-label">上传速率</span><span class="r-value" id="rate-up">—</span></div>
+      <div class="reading"><span class="r-label">本次流量（隧道线速字节）</span><span class="r-value" id="traffic-total">—</span></div>
+    </section>
+    <section class="card mini wide">
+      <h3>入口与落地</h3>
+      <div class="reading"><span class="r-label">入口（实测往返）</span><span class="r-value" id="entries">—</span></div>
+      <div class="reading"><span class="r-label">落地（经 /meta 实测）</span><span class="r-value" id="landing">—</span></div>
+      <div class="reading"><span class="r-label">本地入口</span><span class="r-value" id="socks-addr">—</span></div>
+    </section>
+    <section class="card mini wide">
+      <h3>诊断</h3>
+      <button id="btn-retry" hidden>一键重试</button>
+      <button id="btn-copy-diag" type="button">复制诊断</button>
+    </section>
+  </div>
 
   <!-- (j) First run: one import action, nothing else. -->
   <section class="card" id="firstrun-card" hidden>
