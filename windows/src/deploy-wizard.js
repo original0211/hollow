@@ -31,7 +31,9 @@ export function buildDeployMetadata({ vHex, metaSeg }) {
     bindings: [
       { name: "META_SEG", type: "secret_text", text: metaSeg },
       { name: "PSK_V_HEX", type: "secret_text", text: vHex },
+      { name: "HOLLOW_DO", type: "durable_object_namespace", class_name: "HollowDO" },
     ],
+    migrations: { new_tag: "v1", new_sqlite_classes: ["HollowDO"] },
   };
 }
 

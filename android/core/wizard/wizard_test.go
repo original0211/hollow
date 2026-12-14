@@ -351,7 +351,7 @@ func TestBuildDeployMetadataShape(t *testing.T) {
 	if m.MainModule != "index.js" || m.CompatibilityDate != "2025-10-01" || m.UsageModel != "standard" {
 		t.Fatalf("metadata drift: %+v", m)
 	}
-	if len(m.Bindings) != 2 || m.Bindings[0].Name != "META_SEG" || m.Bindings[1].Name != "PSK_V_HEX" || m.Bindings[1].Text != "vhex" {
+	if len(m.Bindings) != 3 || m.Bindings[0].Name != "META_SEG" || m.Bindings[1].Name != "PSK_V_HEX" || m.Bindings[1].Text != "vhex" || m.Bindings[2].ClassName != "HollowDO" || m.Migrations == nil {
 		t.Fatalf("bindings drift: %+v", m.Bindings)
 	}
 }

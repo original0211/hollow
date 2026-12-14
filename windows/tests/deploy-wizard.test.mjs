@@ -163,7 +163,8 @@ test("finalize failure: FINALIZE_FAILED, the deploy itself stands", async () => 
 test("metadata + candidate shapes", () => {
   const m = buildDeployMetadata({ vHex: "vv", metaSeg: "ss" });
   assert.equal(m.main_module, "index.js");
-  assert.deepEqual(m.bindings.map((b) => b.name), ["META_SEG", "PSK_V_HEX"]);
+  assert.deepEqual(m.bindings.map((b) => b.name), ["META_SEG", "PSK_V_HEX", "HOLLOW_DO"]);
+  assert.equal(m.migrations.new_sqlite_classes[0], "HollowDO");
   assert.equal(subdomainCandidate("My Cool Account!", "ab12"), "my-cool-account-ab12");
   assert.equal(subdomainCandidate("!!!", "ab12"), "hollow-ab12");
 });

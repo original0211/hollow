@@ -80,13 +80,20 @@ type DeployMetadata struct {
 	CompatibilityFlags []string        `json:"compatibility_flags"`
 	UsageModel         string          `json:"usage_model"`
 	Bindings           []DeployBinding `json:"bindings"`
+	Migrations         *DeployMigrations `json:"migrations,omitempty"`
+}
+
+type DeployMigrations struct {
+	NewTag           string   `json:"new_tag"`
+	NewSQLiteClasses []string `json:"new_sqlite_classes"`
 }
 
 // DeployBinding is one secret_text binding.
 type DeployBinding struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	Text      string `json:"text,omitempty"`
+	ClassName string `json:"class_name,omitempty"`
 }
 
 // BuildDeployMetadata mirrors the JS buildDeployMetadata.
@@ -99,7 +106,9 @@ func BuildDeployMetadata(vHex, metaSeg string) DeployMetadata {
 		Bindings: []DeployBinding{
 			{Name: "META_SEG", Type: "secret_text", Text: metaSeg},
 			{Name: "PSK_V_HEX", Type: "secret_text", Text: vHex},
+			{Name: "HOLLOW_DO", Type: "durable_object_namespace", ClassName: "HollowDO"},
 		},
+		Migrations: &DeployMigrations{NewTag: "v1", NewSQLiteClasses: []string{"HollowDO"}},
 	}
 }
 

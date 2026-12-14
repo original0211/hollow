@@ -1002,7 +1002,13 @@ const STREAM_ERROR_LIMIT = 10; // §8.2
 const FT = {
   FINISH: 0x00, OPEN: 0x01, OPEN_OK: 0x02, OPEN_REJECT: 0x03, DATA: 0x04,
   CLOSE: 0x05, RESET: 0x06, WINDOW_UPDATE: 0x07, PING: 0x08, PONG: 0x09,
-  GOAWAY: 0x0a, OPEN_QUEUED: 0x0b,
+  GOAWAY: 0x0a, OPEN_QUEUED: 0x0b, EXIT_REGION_REPORT: 0x0c,
+};
+// §7.7 region table: the only expressible regions (sam/afr/me have
+// no code by design). token -> hint code.
+const REGIONS = {
+  wnam: 0x01, enam: 0x02, weur: 0x03, eeur: 0x04,
+  apac: 0x05, "apac-ne": 0x06, "apac-se": 0x07, oc: 0x08,
 };
 const ERR = {
   CONCURRENCY_LIMIT: 0x01, PROHIBITED_PORT: 0x02, PRIVATE_TARGET: 0x03,
@@ -1376,7 +1382,7 @@ const HANDSHAKE_DEADLINE_MS = 30000;
 const WRITER_CLOSE_TIMEOUT_MS = 5000;
 
 class HollowServer {
-  constructor({ transport, verifiers, ownHost, zoneSuffix, connectFn, fetchFn, streamLingerMs = 120000, maxInFlightOpens = 16, queueDepth = 64, streamWindowGrant = STREAM_WINDOW_GRANT, connWindowGrant = CONN_WINDOW_GRANT, openWatchdogMs = OPEN_WATCHDOG_MS, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchRespMax = FETCH_BODY_MAX, handshakeDeadlineMs = HANDSHAKE_DEADLINE_MS, writerCloseTimeoutMs = WRITER_CLOSE_TIMEOUT_MS }) {
+  constructor({ transport, verifiers, ownHost, zoneSuffix, connectFn, fetchFn, streamLingerMs = 120000, maxInFlightOpens = 16, queueDepth = 64, streamWindowGrant = STREAM_WINDOW_GRANT, connWindowGrant = CONN_WINDOW_GRANT, openWatchdogMs = OPEN_WATCHDOG_MS, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchRespMax = FETCH_BODY_MAX, handshakeDeadlineMs = HANDSHAKE_DEADLINE_MS, writerCloseTimeoutMs = WRITER_CLOSE_TIMEOUT_MS, regionReport = null }) {
     // §6.5 v0.2.1 (NP-1117-25): receiver grant targets; passing the
     // INIT values reproduces pre-v0.2.1 behavior exactly (top-up is
     // 0), which is also the per-endpoint rollback switch.
@@ -1389,6 +1395,7 @@ class HollowServer {
     this.ownHost = ownHost;
     this.zoneSuffix = zoneSuffix; // e.g. "example.workers.dev"
     this.connectFn = connectFn; this.fetchFn = fetchFn;
+    this.regionReport = regionReport; // §7.7 {status,hint} or null
     this.state = "hello"; // hello | wait-finished | open | dead
     this.streams = new Map();
     this.queue = []; // FIFO of {streamId, open} (§7.5)
@@ -1540,6 +1547,13 @@ class HollowServer {
     }
     this.state = "open";
     if (this._hsTimer) { clearTimeout(this._hsTimer); this._hsTimer = null; }
+    // §7.7: first connection frame after Finished, only when the
+    // session carried a valid region header (gating is the entry's
+    // job; regionReport null = never send, v0.1.2 interop).
+    if (this.regionReport) {
+      this._sendFrame(buildFrame(FT.EXIT_REGION_REPORT, 0,
+        new Uint8Array([this.regionReport.status, this.regionReport.hint])), true);
+    }
     // §6.5 v0.2.1: top up the client's connection window from the
     // legacy INIT to our grant target.
     this._topUp(0, this.connWindowGrant - CONN_WINDOW_INIT);
@@ -2212,6 +2226,30 @@ export default {
         headers: { "content-type": "text/html; charset=utf-8" },
       });
     }
+    // §7.7 region mode: valid token + DO binding -> session
+    // terminates inside a DO created with the location hint.
+    // Required without DO capability -> refuse (never silently
+    // direct). No/invalid header -> direct, byte-identical.
+    const regionToken = request.headers.get("X-Hollow-Exit-Region");
+    const hint = regionToken ? REGIONS[regionToken] : undefined;
+    if (hint !== undefined) {
+      const required = request.headers.get("X-Hollow-Exit-Region-Required") === "1";
+      if (env.HOLLOW_DO) {
+        const stub = env.HOLLOW_DO.get(env.HOLLOW_DO.newUniqueId(), { locationHint: regionToken });
+        return stub.fetch(request);
+      }
+      if (required) {
+        return new Response(STATIC_PAGE, {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      return terminate(request, env, { status: 0, hint });
+    }
+    return terminate(request, env, null);
+  },
+};
+
+function terminate(request, env, regionReport) {
     const verifiers = new Map();
     if (env.PSK_V_HEX) verifiers.set(1, hexToBytes(env.PSK_V_HEX));
     if (env.PSK_V_HEX_2) verifiers.set(2, hexToBytes(env.PSK_V_HEX_2));
@@ -2227,8 +2265,23 @@ export default {
       zoneSuffix: host.split(".").slice(1).join("."),
       connectFn: async ({ hostname, port }) => connect({ hostname, port }),
       fetchFn: (url, init) => fetch(url, init),
+      regionReport,
     });
     return new Response(null, { status: 101, webSocket: client });
-  },
-};
+}
+
+// §7.7 DO terminator: session state lives only in instance memory,
+// never DO storage. The hint was applied at creation by the entry
+// Worker; report status 1 (hint adopted) per spec — actual egress
+// country is not knowable server-side and is never reported.
+export class HollowDO {
+  constructor(state, env) {
+    this.env = env;
+  }
+  async fetch(request) {
+    const regionToken = request.headers.get("X-Hollow-Exit-Region");
+    const hint = regionToken ? REGIONS[regionToken] : 0;
+    return terminate(request, this.env, { status: 1, hint });
+  }
+}
 
