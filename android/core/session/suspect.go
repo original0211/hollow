@@ -69,6 +69,7 @@ func (l *lineage) markSuspect(threshold time.Duration) {
 	}
 	l.pool.diagEvent(fmt.Sprintf("C%d suspect (missed pong + first-byte timeout %ds), unscheduled",
 		l.idx, int(threshold/time.Second)))
+	l.pool.maybeStrategyBTrigger()
 }
 
 // firstByteConn wraps a dialed flow conn: the watchdog arms at the

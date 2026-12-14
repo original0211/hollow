@@ -70,6 +70,7 @@ func (s *Session) diagFlowFail(ip net.IP, err error, durMs int64, slot int) {
 		DurMs: &durMs, Slot: slotP, Phoenix: streak - 1, Giveup: streak >= 3,
 	})
 	d.mu.Unlock()
+	s.noteFlowFailForStrategyB()
 }
 
 func (s *Session) diagFlowOK(ip net.IP) {

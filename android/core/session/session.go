@@ -460,6 +460,8 @@ type Session struct {
 	slotEdges       map[int]string
 	measuring       bool
 	lastMeasure     time.Time
+	strategy        string // NP-1214-10 self-heal strategy ("" = B default)
+	flowFailTimes   []time.Time
 
 	// UI-facing state machine (M3-4), guarded by mu: disconnected /
 	// connecting / connected / error, plus the counters the status
@@ -548,6 +550,7 @@ func (s *Session) refreshState() {
 	} else if s.state == "connected" {
 		s.state, s.detail = "connecting", "承载中断，正在重连"
 	}
+	s.maybeStrategyBTriggerLocked()
 	if live == 0 && s.sinceMs != 0 && s.fatalErr == nil && !s.measuring &&
 		time.Since(s.lastMeasure) > 5*time.Minute {
 		// Full outage after having been up: fresh entry evidence is
