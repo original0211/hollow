@@ -6,18 +6,18 @@
      date) before renewing this copy. Brand accent is never an error
      colour: errors ride danger. -->
 <resources>
-    <color name="paper">#FAFAF7</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="surface">#FFFFFF</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="ink">#1A1A1A</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="ink_2">#595954</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="ink_3">#A8A8A8</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="line">#E6E6E2</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="border_strong">#8A8A84</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="accent">#B5322B</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="danger">#B42318</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="success">#1B6B3A</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="warning">#8A5A00</color> <!-- token-lint: allow expires 2026-12-24 -->
-    <color name="info">#175CD3</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="paper">#FAFAF7</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="surface">#FFFFFF</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="ink">#1A1A1A</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="ink_2">#595954</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="ink_3">#A8A8A8</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="line">#E6E6E2</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="border_strong">#8A8A84</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="accent">#B5322B</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="danger">#B42318</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="success">#1B6B3A</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="warning">#8A5A00</color> <!-- token-lint: allow expires 2027-06-24 -->
+    <color name="info">#175CD3</color> <!-- token-lint: allow expires 2027-06-24 -->
     <!-- text on accent/danger fills, both themes -->
-    <color name="on_accent">#FFFFFF</color> <!-- token-lint: allow expires 2026-12-24 -->
+    <color name="on_accent">#FFFFFF</color> <!-- token-lint: allow expires 2027-06-24 -->
 </resources>

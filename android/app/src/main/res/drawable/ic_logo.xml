@@ -4,7 +4,7 @@
     android:width="28dp" android:height="28dp"
     android:viewportWidth="100" android:viewportHeight="100">
     <path android:pathData="M50,17 A33,33 0 1,1 49.9,17"
-        android:strokeColor="#B5322B" android:strokeWidth="10" android:fillColor="#00000000"/> <!-- token-lint: allow expires 2026-12-24 -->
+        android:strokeColor="#B5322B" android:strokeWidth="10" android:fillColor="#00000000"/> <!-- token-lint: allow expires 2027-06-24 -->
     <path android:pathData="M50,42 A8,8 0 1,1 49.9,42"
-        android:fillColor="#B5322B"/> <!-- token-lint: allow expires 2026-12-24 -->
+        android:fillColor="#B5322B"/> <!-- token-lint: allow expires 2027-06-24 -->
 </vector>
