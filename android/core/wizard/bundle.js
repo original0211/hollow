@@ -1002,7 +1002,7 @@ const STREAM_ERROR_LIMIT = 10; // §8.2
 const FT = {
   FINISH: 0x00, OPEN: 0x01, OPEN_OK: 0x02, OPEN_REJECT: 0x03, DATA: 0x04,
   CLOSE: 0x05, RESET: 0x06, WINDOW_UPDATE: 0x07, PING: 0x08, PONG: 0x09,
-  GOAWAY: 0x0a, OPEN_QUEUED: 0x0b, EXIT_REGION_REPORT: 0x0c, EARLY_DATA_OK: 0x0d,
+  GOAWAY: 0x0a, OPEN_QUEUED: 0x0b, EXIT_REGION_REPORT: 0x0c, EARLY_DATA_OK: 0x0d, EDGES_REPORT: 0x0e,
 };
 // §7.7 region table: the only expressible regions (sam/afr/me have
 // no code by design). token -> hint code.
@@ -1382,7 +1382,7 @@ const HANDSHAKE_DEADLINE_MS = 30000;
 const WRITER_CLOSE_TIMEOUT_MS = 5000;
 
 class HollowServer {
-  constructor({ transport, verifiers, ownHost, zoneSuffix, connectFn, fetchFn, streamLingerMs = 120000, maxInFlightOpens = 16, queueDepth = 64, streamWindowGrant = STREAM_WINDOW_GRANT, connWindowGrant = CONN_WINDOW_GRANT, openWatchdogMs = OPEN_WATCHDOG_MS, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchRespMax = FETCH_BODY_MAX, handshakeDeadlineMs = HANDSHAKE_DEADLINE_MS, writerCloseTimeoutMs = WRITER_CLOSE_TIMEOUT_MS, regionReport = null, earlyData = false }) {
+  constructor({ transport, verifiers, ownHost, zoneSuffix, connectFn, fetchFn, streamLingerMs = 120000, maxInFlightOpens = 16, queueDepth = 64, streamWindowGrant = STREAM_WINDOW_GRANT, connWindowGrant = CONN_WINDOW_GRANT, openWatchdogMs = OPEN_WATCHDOG_MS, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchRespMax = FETCH_BODY_MAX, handshakeDeadlineMs = HANDSHAKE_DEADLINE_MS, writerCloseTimeoutMs = WRITER_CLOSE_TIMEOUT_MS, regionReport = null, earlyData = false, edgesReport = null }) {
     // §6.5 v0.2.1 (NP-1117-25): receiver grant targets; passing the
     // INIT values reproduces pre-v0.2.1 behavior exactly (top-up is
     // 0), which is also the per-endpoint rollback switch.
@@ -1397,6 +1397,7 @@ class HollowServer {
     this.connectFn = connectFn; this.fetchFn = fetchFn;
     this.regionReport = regionReport;
     this.earlyData = earlyData; // NP-1214-22 capability declared
+    this.edgesReport = edgesReport; // NP-1228-03 promise<ip[]> | null
     this.state = "hello"; // hello | wait-finished | open | dead
     this.streams = new Map();
     this.queue = []; // FIFO of {streamId, open} (§7.5)
@@ -1560,6 +1561,17 @@ class HollowServer {
     // declared it in the upgrade headers; old clients never see it.
     if (this.earlyData) {
       this._sendFrame(buildFrame(FT.EARLY_DATA_OK, 0, new Uint8Array(0)), true);
+    }
+    // NP-1228-03: preferred pool over the authenticated carrier for
+    // clients that declared X-Hollow-Edges (stored configs without
+    // edgesPath never fetch /edges.json). Async: pool fetch must
+    // never delay Finished.
+    if (this.edgesReport) {
+      Promise.resolve(this.edgesReport).then((ips) => {
+        if (this.state !== "open" || !Array.isArray(ips) || !ips.length) return;
+        const payload = new TextEncoder().encode(JSON.stringify(ips.slice(0, 300)));
+        this._sendFrame(buildFrame(FT.EDGES_REPORT, 0, payload), true);
+      }).catch(() => {});
     }
     // §6.5 v0.2.1: top up the client's connection window from the
     // legacy INIT to our grant target.
@@ -2318,6 +2330,7 @@ function terminate(request, env, regionReport) {
       fetchFn: (url, init) => fetch(url, init),
       regionReport,
       earlyData: request.headers.get("X-Hollow-Early-Data") === "1",
+      edgesReport: request.headers.get("X-Hollow-Edges") === "1" ? preferredPool().catch(() => []) : null,
     });
     return new Response(null, { status: 101, webSocket: client });
 }

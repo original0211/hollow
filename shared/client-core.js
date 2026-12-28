@@ -514,6 +514,16 @@ export class HollowClient {
         for (const st of this.streams.values()) this._pumpStream(st);
         break;
       }
+      case FT.EDGES_REPORT: {
+        try {
+          const ips = JSON.parse(new TextDecoder().decode(f.payload));
+          if (Array.isArray(ips)) {
+            this.edgesReport = ips.filter((x) => typeof x === "string");
+            if (this.onEdgesReport) this.onEdgesReport(this.edgesReport);
+          }
+        } catch { /* malformed pool frame: ignore, fail-open */ }
+        break;
+      }
       case FT.EXIT_REGION_REPORT: {
         this.regionReport = { status: f.payload[0], hint: f.payload[1] };
         if (this.onRegionReport) {

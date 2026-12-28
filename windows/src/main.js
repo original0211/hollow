@@ -103,7 +103,9 @@ function getBridge() {
         // fail-open), TCP coarse screen, then handshake median.
         let list = edgeList();
         try {
-          let pool = (cfg.preferredPool && Date.now() - cfg.preferredPool.at < 6 * 3600e3)
+          let pool = (bridge && bridge.serverPool && bridge.serverPool.length)
+            ? bridge.serverPool.filter(isCloudflareIp) // NP-1228-03 frame pool first
+            : (cfg.preferredPool && Date.now() - cfg.preferredPool.at < 6 * 3600e3)
             ? cfg.preferredPool.ips.filter(isCloudflareIp) : null; // NP-1214-22 cache re-filter
           if (!pool) {
             pool = await fetchPreferredPool();

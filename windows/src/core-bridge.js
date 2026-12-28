@@ -420,6 +420,7 @@ export class CoreBridge {
       const transport = this._countTransport(await this._establishStage(this.makeTransport(dialIp), deadline, "transport"));
       if (!this._want) { try { transport.close(); } catch { /* ignore */ } throw new Error("connect aborted"); }
       client = this._instrument(new HollowClient({ transport, psk: this.psk, keyId: this.keyId }));
+      client.onEdgesReport = (ips) => { this.serverPool = ips; }; // NP-1228-03
       if (this._regionActive()) {
         client.onRegionReport = (r) => {
           this.regionReport = r;
@@ -1053,7 +1054,7 @@ export class CoreBridge {
         const a = [...(this._diagOpenMs || [])].sort((x, y) => x - y);
         const pick = (q) => a.length ? a[Math.min(a.length - 1, Math.floor(q * a.length))] : null;
         const cand = (this.edgeCandidates || []).map((c) => c.rttMs).filter((v) => typeof v === "number");
-        return { hsRttMs: cand.length ? Math.min(...cand) : null, openP50Ms: pick(0.5), openP95Ms: pick(0.95), n: a.length };
+        return { hsRttMs: cand.length ? Math.min(...cand) : null, openP50Ms: pick(0.5), openP95Ms: pick(0.95), n: a.length, poolYield: this.serverPool ? this.serverPool.length : null, edgesFetch: this.serverPool ? "frame" : null };
       })(),
       region: this.exitRegion ? {
         token: this.exitRegion,

@@ -115,6 +115,7 @@ function terminate(request, env, regionReport) {
       fetchFn: (url, init) => fetch(url, init),
       regionReport,
       earlyData: request.headers.get("X-Hollow-Early-Data") === "1",
+      edgesReport: request.headers.get("X-Hollow-Edges") === "1" ? preferredPool().catch(() => []) : null,
     });
     return new Response(null, { status: 101, webSocket: client });
 }

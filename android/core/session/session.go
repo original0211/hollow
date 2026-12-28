@@ -188,6 +188,24 @@ func (l *lineage) rotate(ctx context.Context, drainOld bool) error {
 			}
 		}
 	}
+	client.OnEdgesReport = func(ips []string) {
+		filtered := ips[:0]
+		for _, ip := range ips {
+			if isCloudflareIP(ip) {
+				filtered = append(filtered, ip)
+			}
+		}
+		l.pool.mu.Lock()
+		had := len(l.pool.serverPool) > 0
+		l.pool.serverPool = filtered
+		y := len(filtered)
+		l.pool.poolYield = &y
+		l.pool.edgesFetch = "frame"
+		l.pool.mu.Unlock()
+		if !had && len(filtered) > 0 {
+			go l.pool.refreshEdges()
+		}
+	}
 	tport.attach(client)
 	client.OnCarrierDead = func(reason string) {
 		l.mu.Lock()
@@ -493,6 +511,8 @@ type Session struct {
 	edgeCandidates  []EdgeCandidate
 	poolYield       *int // NP-1214-27
 	edgesFetch      string // NP-1228-01 last edges fetch outcome class
+	serverPool      []string // NP-1228-03 pool via EDGES_REPORT frame
+	lastRebuild     map[int]time.Time // NP-1228-03 off-ranked rebuild cooldown
 	neg             negCache // NP-1228-01 deterministic-reject backoff
 	edgeFailCounts  map[string]int
 	edgeDisfavored  map[string]bool

@@ -281,6 +281,19 @@ func (s *Session) refreshEdges() {
 	s.diagReprobe()
 	s.refreshBootstrap(ctx)
 	list := s.fetchEdgesList(ctx)
+	s.mu.Lock()
+	if len(s.serverPool) > 0 {
+		seen := map[string]bool{}
+		for _, ip := range list {
+			seen[ip] = true
+		}
+		for _, ip := range s.serverPool {
+			if !seen[ip] {
+				list = append(list, ip)
+			}
+		}
+	}
+	s.mu.Unlock()
 	{
 		y := len(list) - len(builtinEdges)
 		if y < 0 {
@@ -520,7 +533,19 @@ func (s *Session) rebuildOffRanked(ranked []EdgeCandidate) {
 		pin := pins[l.idx]
 		pinRTT, rankedPin := rttOf[pin]
 		material := (pin != "" && !rankedPin) || (rankedPin && ranked[0].RTTMs*2 < pinRTT)
-		if !top[pin] && material {
+		// NP-1228-03: per-slot cooldown — a slot whose ranked pin
+		// keeps dying early must not churn every refresh round
+		// (device C2 rebuilt every ~2 s, heal never converged).
+		s.mu.Lock()
+		if s.lastRebuild == nil {
+			s.lastRebuild = map[int]time.Time{}
+		}
+		cooling := time.Since(s.lastRebuild[l.idx]) < 5*time.Minute
+		if !cooling {
+			s.lastRebuild[l.idx] = time.Now()
+		}
+		s.mu.Unlock()
+		if !top[pin] && material && !cooling {
 			delay := time.Duration(rebuilt) * 2 * time.Second
 			rebuilt++
 			if delay == 0 {

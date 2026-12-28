@@ -33,6 +33,7 @@ export function connectWs(urlStr, { userAgent = CLIENT_UA, pingIntervalMs = null
         "Sec-WebSocket-Version": "13",
         "User-Agent": userAgent,
         "X-Hollow-Early-Data": "1", // NP-1214-22 capability declaration
+        "X-Hollow-Edges": "1", // NP-1228-03 pool over carrier
         ...(extraHeaders || {}),
       },
     });

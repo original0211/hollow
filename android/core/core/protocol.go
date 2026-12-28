@@ -48,6 +48,7 @@ const (
 	FTOpenQueued   = 0x0b
 	FTExitRegionReport = 0x0c
 	FTEarlyDataOK      = 0x0d // NP-1214-22 capability confirm
+	FTEdgesReport      = 0x0e // NP-1228-03 preferred pool over carrier
 )
 
 // Error codes (§8.3).

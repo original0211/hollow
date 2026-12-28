@@ -9,6 +9,7 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -238,6 +239,7 @@ type HollowClient struct {
 	OnGoAway         func(code byte)
 	// NP-1214-08 §7.7: EXIT_REGION_REPORT once per session.
 	OnRegionReport   func(status, hint byte)
+	OnEdgesReport    func(ips []string) // NP-1228-03
 	RegionReport     *[2]byte
 	EarlyDataConfirmed bool // NP-1214-22 per-carrier gate
 	openTimeout      time.Duration // NP-1118-54; 0 = disabled
@@ -893,6 +895,11 @@ func (c *HollowClient) dispatch(f Frame) {
 		c.EarlyDataConfirmed = true
 		for _, st := range c.streams {
 			c.pumpStream(st)
+		}
+	case FTEdgesReport:
+		var ips []string
+		if json.Unmarshal(f.Payload, &ips) == nil && c.OnEdgesReport != nil {
+			c.OnEdgesReport(ips)
 		}
 	case FTExitRegionReport:
 		if len(f.Payload) >= 2 {
