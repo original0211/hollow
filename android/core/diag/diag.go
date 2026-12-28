@@ -221,6 +221,7 @@ type Speed struct {
 	OpenP95Ms *int64
 	N         int
 	PoolYield *int // NP-1214-27 preferred-pool candidate count
+	EdgesFetch string // NP-1228-01 edges fetch outcome class
 }
 
 type Region struct {
@@ -464,8 +465,12 @@ func Format(d Data, full bool) string {
 			}
 			return fmt.Sprint(*v)
 		}
-		speedLine = fmt.Sprintf("speed: hs_rtt_ms=%s open_p50_ms=%s open_p95_ms=%s n=%d pool=%s",
-			f(d.Speed.HsRttMs), f(d.Speed.OpenP50Ms), f(d.Speed.OpenP95Ms), d.Speed.N, poolYieldStr(d.Speed.PoolYield))
+		edges := d.Speed.EdgesFetch
+		if edges == "" {
+			edges = "-"
+		}
+		speedLine = fmt.Sprintf("speed: hs_rtt_ms=%s open_p50_ms=%s open_p95_ms=%s n=%d pool=%s edges=%s",
+			f(d.Speed.HsRttMs), f(d.Speed.OpenP50Ms), f(d.Speed.OpenP95Ms), d.Speed.N, poolYieldStr(d.Speed.PoolYield), edges)
 	}
 	assemble := func() string {
 		parts := append([]string{}, lines...)

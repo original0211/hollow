@@ -15,6 +15,7 @@ package session
 // by a refresh; pins apply at each lineage's next establishment.
 
 import (
+	"strconv"
 	"context"
 	"encoding/json"
 	"errors"
@@ -102,29 +103,64 @@ func parseEdgesJSON(body []byte) ([]string, error) {
 // is an optimization, never a connection prerequisite).
 func (s *Session) fetchEdgesList(ctx context.Context) []string {
 	if s.cfg.HostBase == "" || s.cfg.EdgesPath == "" {
+		s.setEdgesFetch("unconfigured")
 		return builtinEdges
 	}
-	tr := &http.Transport{DialContext: pinDial(s.dialContext(), s.bestDialIP())}
+	// NP-1228-01: device pool=0 with a healthy server payload meant
+	// this fetch failed silently. Try the pinned entry first, then
+	// an unpinned domain dial, and record the outcome class for diag.
+	for _, pinned := range []bool{true, false} {
+		list, outcome := s.fetchEdgesOnce(ctx, pinned)
+		if list != nil {
+			s.setEdgesFetch(outcome)
+			return list
+		}
+		s.setEdgesFetch(outcome)
+	}
+	return builtinEdges
+}
+
+func (s *Session) setEdgesFetch(outcome string) {
+	s.mu.Lock()
+	s.edgesFetch = outcome
+	s.mu.Unlock()
+}
+
+func (s *Session) fetchEdgesOnce(ctx context.Context, pinned bool) ([]string, string) {
+	dial := s.dialContext()
+	if pinned {
+		dial = pinDial(dial, s.bestDialIP())
+	}
+	tr := &http.Transport{DialContext: dial}
 	hc := &http.Client{Transport: tr, Timeout: 10 * time.Second}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.HostBase+s.cfg.EdgesPath, nil)
 	if err != nil {
-		return builtinEdges
+		return nil, "bad-request"
 	}
 	req.Header.Set("User-Agent", ClientUA)
 	resp, err := hc.Do(req)
 	if err != nil {
-		return builtinEdges
+		if pinned {
+			return nil, "pin-dial-fail"
+		}
+		return nil, "dial-fail"
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "http-" + strconv.Itoa(resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if err != nil {
-		return builtinEdges
+		return nil, "read-fail"
 	}
 	list, err := parseEdgesJSON(body)
 	if err != nil {
-		return builtinEdges
+		return nil, "parse-fail"
 	}
-	return list
+	if pinned {
+		return list, "ok-pin"
+	}
+	return list, "ok-domain"
 }
 
 // handshakeProbeOnce performs one full Hollow handshake through the

@@ -41,6 +41,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // session that is at/over its open budget earns exactly ONE migration
 // retry on the rotated session; the hook decides (session manager).
 // A 0x06 under budget — and every other code — fails immediately.
+
+// NP-1228-01: deterministic-reject negative cache (Go parity).
+// 0x03/0x04 refuses identically on every retry; fail fast locally
+// during a 30s→5m backoff instead of burning carrier subrequests.
+const negCache = new Map();
+function negCheck(key) {
+  const e = negCache.get(key);
+  return e && Date.now() < e.until ? e.code : null;
+}
+function negRecord(key, code) {
+  if (code !== ERR.PRIVATE_TARGET && code !== ERR.CF_SEGMENT_NON_HTTP) return;
+  const prev = negCache.get(key);
+  let backoff = 30000;
+  if (prev && Date.now() < prev.until + 300000) backoff = Math.min(prev.backoff * 2, 300000);
+  negCache.set(key, { code, until: Date.now() + backoff, backoff });
+  if (negCache.size > 512) {
+    for (const [k, v] of negCache) if (Date.now() > v.until) negCache.delete(k);
+  }
+}
+
 async function openWithRetry(getClient, opts, retry = {}, log = () => {}, hooks = {}) {
   const baseMs = retry.baseMs ?? OPEN_RETRY_BASE_MS;
   const capMs = retry.capMs ?? OPEN_RETRY_CAP_MS;
@@ -52,6 +72,13 @@ async function openWithRetry(getClient, opts, retry = {}, log = () => {}, hooks 
   // session pool avoids it while any alternative exists). Hosts with
   // a single session simply ignore the argument.
   let exclude = null;
+  const negKey = `${opts.host}:${opts.port}`;
+  const negCode = negCheck(negKey);
+  if (negCode !== null) {
+    const e = new Error("deterministic reject (negative cache)");
+    e.code = negCode;
+    throw e;
+  }
   for (;;) {
     const client = getClient(exclude);
     exclude = null;
@@ -63,6 +90,7 @@ async function openWithRetry(getClient, opts, retry = {}, log = () => {}, hooks 
     const s = client.openStream(opts);
     try {
       await s.opened;
+      negCache.delete(negKey);
       return s;
     } catch (e) {
       if (e && e.code === ERR.OUTBOUND_FAILED && !migrated && hooks.onOutboundExhausted) {
@@ -74,7 +102,7 @@ async function openWithRetry(getClient, opts, retry = {}, log = () => {}, hooks 
         }
         throw e;
       }
-      if (!e || e.code !== ERR.CONCURRENCY_LIMIT) throw e;
+      if (!e || e.code !== ERR.CONCURRENCY_LIMIT) { if (e) negRecord(negKey, e.code); throw e; }
       const elapsed = Date.now() - t0;
       if (elapsed >= capMs) throw e;
       const jittered = delay * (1 + (Math.random() * 0.5 - 0.25));

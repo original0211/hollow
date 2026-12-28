@@ -492,6 +492,8 @@ type Session struct {
 	bootstrapPinned map[int]bool // slots whose current pin came from the bootstrap tier (NP-1118-14)
 	edgeCandidates  []EdgeCandidate
 	poolYield       *int // NP-1214-27
+	edgesFetch      string // NP-1228-01 last edges fetch outcome class
+	neg             negCache // NP-1228-01 deterministic-reject backoff
 	edgeFailCounts  map[string]int
 	edgeDisfavored  map[string]bool
 	slotEdges       map[int]string
@@ -837,6 +839,9 @@ func Start(cfg Config, tunFD int, protector Protector) (*Session, error) {
 // ONCE: the lineage rotates (or already has), and the retry re-picks
 // — another healthy lineage when one exists.
 func (s *Session) dialFlow(ip net.IP, port uint16) (net.Conn, error) {
+	if code, hit := s.neg.check(ip, port, time.Now()); hit {
+		return nil, &core.OpenRejectError{Code: code}
+	}
 	flowStart := time.Now()
 	deadline := flowStart.Add(10 * time.Second)
 	migrated := false
@@ -848,6 +853,7 @@ func (s *Session) dialFlow(ip net.IP, port uint16) (net.Conn, error) {
 		}
 		conn, failedClient, err := lin.dial(ip, port, deadline)
 		if err == nil {
+			s.neg.clear(ip, port)
 			s.diagOpenOK(time.Since(flowStart).Milliseconds())
 			s.mu.Lock()
 			s.streamsOK++
@@ -862,6 +868,9 @@ func (s *Session) dialFlow(ip net.IP, port uint16) (net.Conn, error) {
 			migrated = true
 			exclude = lin
 			continue
+		}
+		if errors.As(err, &rej) {
+			s.neg.record(ip, port, rej.Code, time.Now())
 		}
 		s.diagFlowFail(ip, err, time.Since(flowStart).Milliseconds(), lin.idx)
 		return nil, err

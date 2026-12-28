@@ -392,6 +392,7 @@ func (s *Session) diagSpeed() *diag.Speed {
 	}
 	s.mu.Lock()
 	sp.PoolYield = s.poolYield
+	sp.EdgesFetch = s.edgesFetch
 	if s.lastRTT > 0 {
 		ms := s.lastRTT.Milliseconds()
 		sp.HsRttMs = &ms
